@@ -563,7 +563,7 @@ details.adv input{
         <button class="btn ghost" id="btnOpenMap">在手机地图打开</button>
         <button class="btn ghost" id="btnCopyPos">复制坐标</button>
       </div>
-      <p class="hint" id="mapHint">没有离线包时，这张图由本机坐标和轨迹直接画，不联网，没信号也能看清走了多远、偏了多少。<br>下过离线包后点右上角<b>「本机示意」</b>可切成真实街道图。<br>右上角 <b>⤢</b> 看全程，<b>◎</b> 回到自己，双指可缩放。</p>
+      <p class="hint" id="mapHint">没有离线包时，这张图由本机坐标和轨迹直接画，不联网，没信号也能看清走了多远、偏了多少。<br>下过包后点右上角可切底图：<b>栅格</b>是街道图片，<b>矢量</b>自己配色排字、任意级别都清晰。<br>右上角 <b>⤢</b> 看全程，<b>◎</b> 回到自己，双指可缩放。</p>
     </div>
 
     <div class="card" id="cardOffline">
@@ -572,7 +572,12 @@ details.adv input{
       <p class="hint" id="offNa" hidden>离线包要写成本机的 SQLite（MBTiles）文件，只有安卓 App 能做。网页版请继续用上面的轨迹示意图。</p>
 
       <div id="offMain" hidden>
-        <p class="hint">出发前在有网的地方，把常去区域的地图瓦片存进手机，形成一个 MBTiles 文件。山里没信号时它就在本机，不消耗流量。</p>
+        <p class="hint">出发前在有网的地方，把常去区域的地图存进手机，形成一个 MBTiles 文件。山里没信号时它就在本机，不消耗流量。</p>
+
+        <div class="segrow" id="offFormat">
+          <button class="chip-btn on" data-fmt="png">栅格 · 街道图片</button>
+          <button class="chip-btn" data-fmt="pbf">矢量 · 可缩放</button>
+        </div>
 
         <div class="segrow" id="offRadius">
           <button class="chip-btn" data-km="3">半径 3 km</button>
@@ -586,6 +591,8 @@ details.adv input{
         </div>
 
         <div class="out" id="offEstimate">需要先定位</div>
+
+        <p class="hint" id="offFmtNote" hidden></p>
 
         <div id="offProg" hidden>
           <div class="prog"><i id="offBar"></i></div>
@@ -604,7 +611,7 @@ details.adv input{
           <summary>高级：换瓦片源</summary>
           <input id="offUrl" type="text" spellcheck="false"
                  value="https://tile.openstreetmap.org/{z}/{x}/{y}.png">
-          <p class="hint">支持 <b>{z}</b> <b>{x}</b> <b>{y}</b> 与 <b>{−y}</b>（TMS 行号）。<br>
+          <p class="hint" id="offUrlHint">支持 <b>{z}</b> <b>{x}</b> <b>{y}</b> 与 <b>{−y}</b>（TMS 行号）。<br>
             默认走 OpenStreetMap 公共瓦片服务，由志愿者出资维护，只适合小范围、低频使用。
             要下大片区域请换成自建或商业瓦片源，否则可能被限流甚至封禁。</p>
         </details>
@@ -1239,6 +1246,343 @@ window.CHECKLIST = [
   { id: "c11", text: "雨具 / 防风外层", key: false },
   { id: "c12", text: "指南针（纸质地图备份，别只依赖手机）", key: false }
 ];
+
+</script>
+<script>
+/* MVT（Mapbox Vector Tile）解码器
+ *
+ * 为什么自己写而不用 MapLibre GL：MapLibre JS 是 900 KB 的 WebGL 引擎，还要配
+ * 字体 glyph（中文一套十几 MB）和 sprite 精灵图。这个 App 的安装包才 128 KB，
+ * 装进去等于换了个项目。而矢量瓦片的核心其实只有两件事——把 Protobuf 解成
+ * 「图层 → 要素 → 坐标序列」，再按样式分层画出来。前者是这份文件，后者在 app.js。
+ *
+ * 和 MapLibre 保持一致的：
+ *   · 同一套 MVT 规范（v2），同一种图层 / 要素 / 标签 / 几何命令结构
+ *   · 同一套样式思路：source-layer + filter + paint，按 zoom 插值
+ *   · 同一套标注模型：候选点 → 按优先级排 → 贪心避让 → 放不下的丢掉
+ * 不同的：
+ *   · Canvas 2D 而不是 WebGL；CPU 画几千条线够了，省掉一整个 GPU 渲染管线
+ *   · 文字用系统字体 fillText，中文标注天然就有，不用 glyph 文件
+ *
+ * 纯函数，不碰 DOM，可以在 Node 里直接跑（test-mvt.mjs）。
+ *
+ * 规范：https://github.com/mapbox/vector-tile-spec/tree/master/2.1
+ */
+(function (root, factory) {
+  const api = factory();
+  if (typeof module === 'object' && module.exports) module.exports = api;
+  else root.MVT = api;
+})(typeof globalThis !== 'undefined' ? globalThis : this, function () {
+  'use strict';
+
+  /* 几何类型枚举（规范里就是这么定的，不是我们编的） */
+  const POINT = 1, LINE = 2, POLYGON = 3;
+
+  /* ---------------- Protobuf 基础 ---------------- */
+
+  function Cursor(bytes, i) {
+    this.b = bytes;
+    this.i = i || 0;
+  }
+
+  function varint(c) {
+    let out = 0, mul = 1, byte;
+    do {
+      if (c.i >= c.b.length) throw new Error('varint 读越界');
+      byte = c.b[c.i++];
+      // 用乘法而不是 << 累加：<< 是 32 位运算，超过 2^31 会静默变负数
+      out += (byte & 0x7f) * mul;
+      mul *= 128;
+      if (mul > 1.8e19) throw new Error('varint 过长');
+    } while (byte & 0x80);
+    return out;
+  }
+
+  /** 二进制补码的无符号变长整数 → 有符号（MVT 的几何增量用这个） */
+  function zigzag(v) {
+    return (v % 2 === 0) ? v / 2 : -(v + 1) / 2;
+  }
+
+  function utf8(b, from, to) {
+    let s = '';
+    let i = from;
+    const end = to == null ? b.length : to;
+    while (i < end) {
+      const c = b[i++];
+      if (c < 0x80) {
+        s += String.fromCharCode(c);
+      } else if (c < 0xE0) {
+        s += String.fromCharCode(((c & 0x1F) << 6) | (b[i++] & 0x3F));
+      } else if (c < 0xF0) {
+        const c2 = b[i++], c3 = b[i++];
+        s += String.fromCharCode(((c & 0x0F) << 12) | ((c2 & 0x3F) << 6) | (c3 & 0x3F));
+      } else {
+        const c2 = b[i++], c3 = b[i++], c4 = b[i++];
+        let cp = ((c & 0x07) << 18) | ((c2 & 0x3F) << 12) | ((c3 & 0x3F) << 6) | (c4 & 0x3F);
+        cp -= 0x10000;
+        s += String.fromCharCode(0xD800 + (cp >> 10), 0xDC00 + (cp & 0x3FF));
+      }
+    }
+    return s;
+  }
+
+  function skip(c, wire) {
+    if (wire === 0) {
+      varint(c);
+    } else if (wire === 1) {
+      c.i += 8;
+    } else if (wire === 2) {
+      c.i += varint(c);
+    } else if (wire === 5) {
+      c.i += 4;
+    } else if (wire === 3) {
+      // 老式的 group 编码，规范已废弃但留着不至于把整块搞崩
+      for (;;) {
+        if (c.i >= c.b.length) return;
+        const k = varint(c);
+        if ((k & 7) === 4) return;
+        skip(c, k & 7);
+      }
+    } else if (wire === 4) {
+      return;
+    } else {
+      throw new Error('未知 wire type ' + wire);
+    }
+    if (c.i > c.b.length) throw new Error('字段越过数据末尾');
+  }
+
+  /** 读一个 length-delimited 字段，返回它的字节视图（不复制） */
+  function view(c) {
+    const n = varint(c);
+    const start = c.i;
+    if (start + n > c.b.length) throw new Error('子消息越过数据末尾');
+    c.i = start + n;
+    return c.b.subarray(start, start + n);
+  }
+
+  /**
+   * 读一个字符串字段。
+   *
+   * 必须先把长度读出来、再取起点——写成 utf8(c.b, c.i, c.i + varint(c)) 会错：
+   * JS 从左到右求值，第二个 c.i 是在 varint 已经把游标往前推之后才读的，
+   * 结果偏移翻倍，读到一堆乱码或者直接越界。
+   */
+  function strField(c) {
+    const n = varint(c);
+    const start = c.i;
+    if (start + n > c.b.length) throw new Error('字符串越过数据末尾');
+    c.i = start + n;
+    return utf8(c.b, start, start + n);
+  }
+
+  /* ---------------- 值 ---------------- */
+
+  function readValue(bytes) {
+    const c = new Cursor(bytes);
+    let v = null;
+    while (c.i < c.b.length) {
+      const k = varint(c), f = k >>> 3, w = k & 7;
+      if (f === 1 && w === 2) {
+        v = strField(c);
+      } else if (f === 2 && w === 5) {
+        v = new DataView(c.b.buffer, c.b.byteOffset + c.i, 4).getFloat32(0, true);
+        c.i += 4;
+      } else if (f === 3 && w === 1) {
+        v = new DataView(c.b.buffer, c.b.byteOffset + c.i, 8).getFloat64(0, true);
+        c.i += 8;
+      } else if ((f === 4 || f === 5) && w === 0) {
+        v = varint(c);
+      } else if (f === 6 && w === 0) {
+        v = zigzag(varint(c));
+      } else if (f === 7 && w === 0) {
+        v = varint(c) !== 0;
+      } else {
+        skip(c, w);
+      }
+    }
+    return v;
+  }
+
+  /** packed repeated uint32：读成一串数字 */
+  function packed(c) {
+    const v = view(c);
+    const out = [];
+    const inner = new Cursor(v);
+    while (inner.i < inner.b.length) out.push(varint(inner));
+    return out;
+  }
+
+  /* ---------------- 几何 ---------------- */
+
+  /**
+   * 把命令流解成坐标序列。
+   *
+   * 命令字：低 3 位是类型（1=MoveTo 2=LineTo 7=ClosePath），高位是重复次数。
+   * 坐标是相对上一点的增量，而且是 zigzag 编码——直接读会得到一堆负数错位。
+   * 返回的是「若干条独立折线」：点要素就一堆单点，线要素就一条，面要素是多边形环。
+   */
+  function decodeGeom(cmds) {
+    const parts = [];
+    let i = 0, x = 0, y = 0, cur = null;
+
+    while (i < cmds.length) {
+      const cmd = cmds[i++];
+      const id = cmd & 7, count = cmd >>> 3;
+      if (count === 0) throw new Error('几何命令的 count 为 0');
+
+      if (id === 1) {                       // MoveTo：开新的一段
+        for (let n = 0; n < count; n++) {
+          x += zigzag(cmds[i++]);
+          y += zigzag(cmds[i++]);
+          cur = [[x, y]];
+          parts.push(cur);
+        }
+      } else if (id === 2) {                // LineTo：往当前段追加
+        for (let n = 0; n < count; n++) {
+          x += zigzag(cmds[i++]);
+          y += zigzag(cmds[i++]);
+          if (!cur) { cur = [[x, y]]; parts.push(cur); }
+          else cur.push([x, y]);
+        }
+      } else if (id === 7) {                // ClosePath：补回起点
+        if (cur && cur.length) {
+          const f = cur[0], l = cur[cur.length - 1];
+          if (f[0] !== l[0] || f[1] !== l[1]) cur.push([f[0], f[1]]);
+        }
+      } else {
+        throw new Error('未知几何命令 ' + id);
+      }
+    }
+    return parts;
+  }
+
+  function bboxOf(parts) {
+    let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity;
+    for (let a = 0; a < parts.length; a++) {
+      const pt = parts[a];
+      for (let b = 0; b < pt.length; b++) {
+        const p = pt[b];
+        if (p[0] < minX) minX = p[0];
+        if (p[0] > maxX) maxX = p[0];
+        if (p[1] < minY) minY = p[1];
+        if (p[1] > maxY) maxY = p[1];
+      }
+    }
+    return { minX, minY, maxX, maxY };
+  }
+
+  /* ---------------- 要素 ---------------- */
+
+  function readFeature(bytes, keys, values) {
+    const c = new Cursor(bytes);
+    let id = -1, type = 0, tagIdx = null, cmds = null;
+
+    while (c.i < c.b.length) {
+      const k = varint(c), f = k >>> 3, w = k & 7;
+      if (f === 1 && w === 0) id = varint(c);
+      else if (f === 2 && w === 2) tagIdx = packed(c);
+      else if (f === 3 && w === 0) type = varint(c);
+      else if (f === 4 && w === 2) cmds = packed(c);
+      else skip(c, w);
+    }
+    if (!type || !cmds) return null;
+
+    const props = {};
+    if (tagIdx) {
+      for (let i = 0; i + 1 < tagIdx.length; i += 2) {
+        const key = keys[tagIdx[i]];
+        if (key === undefined) continue;
+        props[key] = values[tagIdx[i + 1]];
+      }
+    }
+
+    const geom = decodeGeom(cmds);
+    if (!geom.length) return null;
+
+    return { id, type, props, geom, bbox: bboxOf(geom) };
+  }
+
+  /* ---------------- 图层 / 瓦片 ---------------- */
+
+  function readLayer(bytes) {
+    const c = new Cursor(bytes);
+    const keys = [];
+    const values = [];
+    const raw = [];
+    let name = '';
+    let version = 1;
+    let extent = 4096;
+
+    while (c.i < c.b.length) {
+      const k = varint(c), f = k >>> 3, w = k & 7;
+      if (f === 15 && w === 0) version = varint(c);
+      else if (f === 1 && w === 2) name = strField(c);
+      else if (f === 2 && w === 2) raw.push(view(c));
+      else if (f === 3 && w === 2) keys.push(strField(c));
+      else if (f === 4 && w === 2) values.push(readValue(view(c)));
+      else if (f === 5 && w === 0) extent = varint(c) || 4096;
+      else skip(c, w);
+    }
+
+    const features = [];
+    for (let i = 0; i < raw.length; i++) {
+      const f = readFeature(raw[i], keys, values);
+      if (f) features.push(f);
+    }
+    return { name, version, extent, features };
+  }
+
+  /**
+   * 解一整张瓦片。
+   *
+   * 除了标准的 layers 数组，还多给一个 byName 索引——渲染时每个样式层都要按
+   * 图层名取要素，线性查一遍 layers 会把这点性能全吃掉。
+   */
+  function decode(bytes) {
+    if (!bytes || !bytes.length) throw new Error('瓦片是空的');
+    if (!(bytes instanceof Uint8Array)) bytes = new Uint8Array(bytes);
+
+    const c = new Cursor(bytes);
+    const layers = [];
+    const byName = {};
+
+    while (c.i < c.b.length) {
+      const k = varint(c), f = k >>> 3, w = k & 7;
+      if (f === 3 && w === 2) {
+        const l = readLayer(view(c));
+        if (l.name) {
+          layers.push(l);
+          // 同名图层理论上不该出现，真出现了就合并，不要互相覆盖丢数据
+          if (byName[l.name]) byName[l.name].features = byName[l.name].features.concat(l.features);
+          else byName[l.name] = l;
+        }
+      } else {
+        skip(c, w);
+      }
+    }
+    if (!layers.length) throw new Error('瓦片里没有图层（可能不是 pbf）');
+    return { layers, byName };
+  }
+
+  /** 图层名与要素数，用来诊断「这个包的命名体系我不认识」 */
+  function layerStats(tile) {
+    const out = [];
+    for (let i = 0; i < tile.layers.length; i++) {
+      out.push({ name: tile.layers[i].name, features: tile.layers[i].features.length });
+    }
+    return out;
+  }
+
+  return {
+    decode,
+    layerStats,
+    /* 下面几个导出来只为单元测试，业务代码不该直接用 */
+    _zigzag: zigzag,
+    _varint: (bytes) => varint(new Cursor(bytes)),
+    _decodeGeom: decodeGeom,
+    POINT, LINE, POLYGON
+  };
+});
 
 </script>
 <script>
@@ -1917,6 +2261,8 @@ ${pts}
       const hasB = b.length === 4 && b.every(isFinite);
       out.push({
         name: p.name,
+        // 老版本下载的包没有 format 字段，按栅格处理
+        format: p.format === 'pbf' ? 'pbf' : 'png',
         minz: p.minz || 0,
         maxz: (p.maxz == null ? 19 : p.maxz),
         w: hasB ? b[0] : -180, s: hasB ? b[1] : -LAT_MAX,
@@ -1946,15 +2292,19 @@ ${pts}
    * 不在任何包里，是两件完全不同的事。前者该提示"缩小一点"，后者该提示
    * "这一片没下过"。混成一句"没有地图"会让人以为整个功能坏了。
    */
-  function packFor(z, x, y) {
+  function packFor(z, x, y, fmt) {
     if (!PK.length) return { pack: null, inBounds: false };
+    const want = fmt || 'png';
     const bb = tileBBox(z, x, y);
     let inBounds = false;
     for (let i = 0; i < PK.length; i++) {
       const p = PK[i];
       if (bb.e < p.w || bb.w > p.e || bb.n < p.s || bb.s > p.n) continue;
-      inBounds = true;
+      // 格式也必须对得上：栅格包不能拿来当矢量数据画，否则每张都解码失败，
+      // 用户看到的是"这里没地图"，但其实是选错了图层
+      if (p.format !== want) continue;
       if (z >= p.minz && z <= p.maxz) return { pack: p, inBounds: true };
+      inBounds = true;
     }
     return { pack: null, inBounds };
   }
@@ -1966,14 +2316,16 @@ ${pts}
    * z16 把瓦片放大 2.6 倍显示。地图软件放大到超过数据级别时都是这么做的
    * （overzoom），糊一点但位置是对的，比一片空白强得多。
    */
-  function chooseZoom(z) {
+  function chooseZoom(z, fmt) {
     if (!PK.length) return Math.round(z);
     const want = Math.round(z);
+    const f = fmt || 'png';
     const offs = [0, -1, 1, -2, 2, -3, 3];
     for (let i = 0; i < offs.length; i++) {
       const zz = want + offs[i];
       if (zz < Z_MIN || zz > Z_MAX) continue;
       for (let j = 0; j < PK.length; j++) {
+        if (PK[j].format !== f) continue;
         if (zz >= PK[j].minz && zz <= PK[j].maxz) return zz;
       }
     }
@@ -2038,15 +2390,18 @@ ${pts}
     TILE_CACHE.clear();
     TILE_URL.clear();
     TILE_QUEUE.length = 0;
+    V_CACHE.clear();
+    V_QUEUE.length = 0;
     scheduleMap();
   }
 
   function mapSetPacks(list) {
     PK = parsePacks(list);
-    if (!PK.length && MAP.layer === 'tile') {
+    if (!PK.length && MAP.layer !== 'sketch') {
       MAP.layer = 'sketch';
       mapClearTiles();
     }
+    // updateMapChip 内部会处理「当前图层没包了」的退位
     updateMapChip();
     scheduleMap();
   }
@@ -2090,7 +2445,7 @@ ${pts}
    * 这就是拖动缩放时画面能连续变化、又不会每变 0.1 级就去重新取图的原因。
    */
   function drawTileLayer(ctx, w, h, T) {
-    const zi = Math.max(Z_MIN, Math.min(Z_MAX, chooseZoom(MAP.z)));
+    const zi = Math.max(Z_MIN, Math.min(Z_MAX, chooseZoom(MAP.z, 'png')));
     const scale = Math.pow(2, MAP.z - zi);
     const n = 1 << zi;
 
@@ -2117,7 +2472,7 @@ ${pts}
         const pw = Math.round(right) - px, ph = Math.round(bot) - py;
 
         want++;
-        const hit = packFor(zi, wx, ty);
+        const hit = packFor(zi, wx, ty, 'png');
         if (!hit.pack) {
           missing++;
           // 位置在包内、只是这一级没存：单独计数，好给准确的提示
@@ -2145,6 +2500,556 @@ ${pts}
       }
     }
     return { z: zi, want, ok, missing, waiting, zoomMiss };
+  }
+
+  /* ---------------- 矢量底图（MVT） ----------------
+     渲染模型照着 MapLibre 来，只是把 WebGL 换成了 Canvas 2D：
+
+       样式 = 一串有序图层，每层声明「从哪个 source-layer 取、什么条件算命中、怎么画」
+       取数 = 每张瓦片解一次，按图层名缓存，拖动时复用
+       标注 = 候选点 → 按优先级排 → 贪心避让 → 放不下的丢掉
+
+     为什么不用 MapLibre GL JS 本体：它是 900 KB 的 WebGL 引擎，还要配字体 glyph
+     （中文一套十几 MB）和 sprite。这个 App 装完才 128 KB。而真正需要的东西只有
+     「按样式把 MVT 画出来」，其余全是包袱。 */ 
+
+  const MVT_OK = typeof MVT === 'object' && MVT && typeof MVT.decode === 'function';
+
+  const V_CACHE = new Map();          // 'pack/z/x/y' → { state, tile, err }
+  const V_LIVE = new Set();           // 正在解/取的瓦片
+  const V_QUEUE = [];
+  const V_MAX_LIVE = 4;               // 解码比画图贵，并发压到 4
+  const V_MAX_CACHE = 60;             // 解出来的瓦片比图片占内存，缓存 60 张
+
+  const pkRaster = () => PK.some(p => p.format === 'png');
+  const pkVector = () => PK.some(p => p.format === 'pbf');
+
+  /* 道路宽度基准值（z16 时的大致像素）。等级名按 OpenMapTiles / Mapbox Streets
+     通行的 class 取值，认不出来的当 minor 处理，不至于不画。 */
+  const ROAD_W = {
+    motorway: 5.2, motorway_link: 2.6, trunk: 4.6, trunk_link: 2.4,
+    primary: 4.0, primary_link: 2.2, secondary: 3.4, secondary_link: 2.0,
+    tertiary: 2.8, tertiary_link: 1.8,
+    minor: 2.2, residential: 2.2, unclassified: 2.0, living_street: 1.8,
+    service: 1.4, track: 1.1, path: 0.9, footway: 0.9, cycleway: 0.9,
+    steps: 1.2, rail: 1.2, transit: 1.2
+  };
+  const MAJOR = { motorway: 1, trunk: 1, primary: 1, motorway_link: 1, trunk_link: 1, primary_link: 1 };
+  const PAVED = { path: 0, footway: 0, track: 0, steps: 0, cycleway: 0 };
+
+  /** 要素等级：有的数据源写 class，有的写 type（Mapbox Streets 用 type） */
+  const clsOf = (p) => (p['class'] !== undefined ? p['class'] : (p.type !== undefined ? p.type : ''));
+
+  function roadWidth(p, z) {
+    const c = String(clsOf(p) || 'minor');
+    const base = ROAD_W[c] || 1.8;
+    // 每升一级放大 1.11 倍左右：道路在屏幕上要跟着底图一起变宽，但比几何慢一点
+    const k = Math.pow(2, (z - 16) * 0.15);
+    return Math.max(0.6, Math.min(13, base * k));
+  }
+
+  /**
+   * 配色。底图配色不跟随 App 的深浅主题乱翻：深色界面配深色底图、浅色配浅色，
+   * 这样轨迹和浮层在两套主题下都能保持对比度。
+   */
+  function vecColors() {
+    const light = document.documentElement.getAttribute('data-theme') === 'light';
+    return light
+      ? { bg: '#f1eee7', green: '#d5e5c4', water: '#a8cfe3', waterLine: '#8fbcd4',
+          building: '#e3ded2', boundary: '#b3aa99',
+          roadCasing: '#d8d2c3', road: '#ffffff', roadMajor: '#fbe9b8',
+          label: '#3b4a52', labelStrong: '#1d2b33', labelDim: '#5d6d75',
+          halo: 'rgba(255,255,255,.92)' }
+      : { bg: '#10171a', green: '#1b3327', water: '#12303f', waterLine: '#1b4256',
+          building: '#1c2529', boundary: '#3f4b4e',
+          roadCasing: '#070b0d', road: '#3a454b', roadMajor: '#525d60',
+          label: '#c2d0d6', labelStrong: '#e6f0f3', labelDim: '#93a4ab',
+          halo: 'rgba(0,0,0,.78)' };
+  }
+
+  /**
+   * 样式表。
+   *
+   * filter 用的是 MapLibre 表达式的子集（见 vMatch），写成数据而不是 if-else，
+   * 是为了加减图层、换配色时不用碰绘制代码——这也正是样式引擎的意义。
+   */
+  const V_STYLE = [
+    { id: 'landcover', type: 'fill', src: 'landcover', color: 'green', alpha: 0.55,
+      filter: ['any', ['==', ['get', 'class'], 'grass'], ['==', ['get', 'class'], 'wood'],
+                     ['==', ['get', 'class'], 'forest'], ['==', ['get', 'class'], 'park'],
+                     ['==', ['get', 'class'], 'meadow'], ['==', ['get', 'class'], 'scrub']] },
+
+    { id: 'water', type: 'fill', src: 'water', color: 'water', alpha: 0.95 },
+
+    { id: 'waterway', type: 'line', src: 'waterway', color: 'waterLine',
+      width: { stops: [[10, 0.7], [14, 1.8], [18, 5]] } },
+
+    { id: 'building', type: 'fill', src: 'building', color: 'building', alpha: 0.85, minz: 14 },
+
+    { id: 'boundary', type: 'line', src: 'boundary', color: 'boundary',
+      dash: [3, 2], width: 1.1 },
+
+    // 小路不描边：密起来会把底图糊成一片黑
+    { id: 'road-casing', type: 'line', src: 'transportation', color: 'roadCasing',
+      width: (p, z) => roadWidth(p, z) + 1.7, minz: 11,
+      filter: ['!', ['any', ['==', ['get', 'class'], 'path'],
+                          ['==', ['get', 'class'], 'footway'],
+                          ['==', ['get', 'class'], 'steps']]] },
+
+    { id: 'road', type: 'line', src: 'transportation', minz: 11,
+      fallbackColors: ['roadCasing', 'road', 'road'],
+      color: (p, pal) => {
+        const c = String(clsOf(p));
+        if (c === 'rail' || c === 'transit') return pal.labelDim;
+        return MAJOR[c] ? pal.roadMajor : pal.road;
+      },
+      dash: (p) => (PAVED[String(clsOf(p))] ? [2, 2] : null),
+      width: (p, z) => roadWidth(p, z) },
+
+    { id: 'road-name', type: 'line-label', src: 'transportation_name',
+      field: 'name', size: 10, color: 'label', prio: 4, minz: 13 },
+
+    { id: 'place', type: 'point-label', src: 'place', field: 'name',
+      size: (p) => (String(clsOf(p)) === 'city' || String(clsOf(p)) === 'capital' ? 12.5 : 11),
+      bold: true, color: 'labelStrong', prio: 10, minz: 7 },
+
+    { id: 'poi', type: 'point-label', src: 'poi', field: 'name',
+      size: 9.5, color: 'labelDim', prio: 2, minz: 16 }
+  ];
+
+  /* ---------------- 迷你表达式求值 ---------------- */
+
+  /**
+   * 支持 MapLibre 表达式的一个子集：get / == / != / > < >= <= / in / has / all / any / !
+   *
+   * 有一处刻意的偏离：`['get','class']` 在要素没有 class 时返回 type。因为
+   * OpenMapTiles 写 class、Mapbox Streets 写 type，同一个样式表要能吃两种数据源，
+   * 否则用户换一个源整个底图就空了，还看不出原因。
+   */
+  function vMatch(expr, props) {
+    if (expr === undefined || expr === null) return true;
+    // 字面量原样返回。这里不能写 !!expr —— 那样 'primary' 会变成 true，
+    // 于是 ['==', ['get','class'], 'primary'] 永远是「属性 === true」，全都不命中。
+    if (!Array.isArray(expr)) return expr;
+    const op = expr[0];
+
+    if (op === 'get') {
+      const k = expr[1];
+      if (props[k] !== undefined && props[k] !== null) return props[k];
+      if (k === 'class') return props.type;
+      return undefined;
+    }
+    if (op === 'has') return props[expr[1]] !== undefined;
+
+    const a = vMatch(expr[1], props);
+
+    if (op === '!') return !a;
+    if (op === 'all') { for (let i = 1; i < expr.length; i++) if (!vMatch(expr[i], props)) return false; return true; }
+    if (op === 'any') { for (let i = 1; i < expr.length; i++) if (vMatch(expr[i], props)) return true; return false; }
+
+    const b = vMatch(expr[2], props);
+    if (op === '==') return a === b;
+    if (op === '!=') return a !== b;
+    if (op === '>') return a > b;
+    if (op === '<') return a < b;
+    if (op === '>=') return a >= b;
+    if (op === '<=') return a <= b;
+    if (op === 'in') {
+      for (let i = 2; i < expr.length; i++) if (String(a) === String(vMatch(expr[i], props))) return true;
+      return false;
+    }
+    return false;
+  }
+
+  /** 按 zoom 在 stops 之间线性插值（MapLibre 的 exponential/linear 的线性版） */
+  function zoomStops(v, z) {
+    if (typeof v === 'number') return v;
+    if (!v || !v.stops || !v.stops.length) return 1;
+    const st = v.stops;
+    if (z <= st[0][0]) return st[0][1];
+    for (let i = 1; i < st.length; i++) {
+      if (z <= st[i][0]) {
+        const z0 = st[i - 1][0], v0 = st[i - 1][1];
+        const z1 = st[i][0], v1 = st[i][1];
+        return z1 === z0 ? v1 : v0 + (v1 - v0) * (z - z0) / (z1 - z0);
+      }
+    }
+    return st[st.length - 1][1];
+  }
+
+  function styleValue(v, p, z, pal) {
+    const got = typeof v === 'function' ? v(p, pal, z) : v;
+    return typeof got === 'number' ? got : zoomStops(got, z);
+  }
+
+  /* ---------------- 取瓦片 ---------------- */
+
+  function vecEntry(pack, z, x, y) {
+    const key = pack + '/' + z + '/' + x + '/' + y;
+    let e = V_CACHE.get(key);
+    if (e) return e;
+    e = { state: 'load', tile: null, err: '' };
+    V_CACHE.set(key, e);
+    if (V_LIVE.size < V_MAX_LIVE) startVec(key, pack, z, x, y);
+    else V_QUEUE.push([key, pack, z, x, y]);
+    trimVecCache();
+    return e;
+  }
+
+  function startVec(key, pack, z, x, y) {
+    let url = TILE_URL.get(key);
+    if (url === undefined) {
+      url = call('tileUrl', pack, z, x, y) || '';
+      TILE_URL.set(key, url);
+    }
+    if (!url) { settleVec(key, null, '取不到瓦片地址'); return; }
+
+    V_LIVE.add(key);
+    const done = (tile, err) => settleVec(key, tile, err);
+    try {
+      // 走拦截的虚拟域名，拿原始字节自己解——这样一张瓦片只闪一次 XMLHttp 的开销，
+      // 不需要 base64 跨 JNI 传（一张 MVT 几十 KB，转 base64 会膨胀三分之一）
+      fetch(url).then((r) => {
+        if (!r.ok) throw new Error('HTTP ' + r.status);
+        return r.arrayBuffer();
+      }).then((buf) => {
+        let tile = null, err = '';
+        try { tile = MVT.decode(new Uint8Array(buf)); }
+        catch (e) { err = (e && e.message) || '解码失败'; }
+        done(tile, err);
+      }).catch((e) => done(null, String((e && e.message) || e)));
+    } catch (e) {
+      done(null, String(e));
+    }
+  }
+
+  function settleVec(key, tile, err) {
+    V_LIVE.delete(key);
+    const e = V_CACHE.get(key);
+    if (e) {
+      e.state = tile ? 'ok' : 'bad';
+      e.tile = tile;
+      e.err = err || '';
+      // 图层名在解码时算一次就够了，放进每帧循环里纯属浪费
+      e.names = tile ? MVT.layerStats(tile).map(st => st.name) : [];
+    }
+    while (V_LIVE.size < V_MAX_LIVE && V_QUEUE.length) {
+      const t = V_QUEUE.shift();
+      startVec(t[0], t[1], t[2], t[3], t[4]);
+    }
+    scheduleMap();
+  }
+
+  function trimVecCache() {
+    if (V_CACHE.size <= V_MAX_CACHE) return;
+    for (const [k, v] of V_CACHE) {
+      if (V_CACHE.size <= V_MAX_CACHE) break;
+      if (v.state === 'load') continue;
+      V_CACHE.delete(k);
+      TILE_URL.delete(k);
+    }
+  }
+
+  /* ---------------- 标注避让 ---------------- */
+
+  /**
+   * 贪心避让：按优先级从高到低试放，和已放下的框重叠就丢掉。
+   *
+   * measure 传进来而不是内部取 ctx，是为了让这段逻辑能在 Node 里测——
+   * 标注挤成一团是地图最容易出的丑，光靠看截图不可靠。
+   */
+  function placeLabels(cands, w, h, measure) {
+    const sorted = cands.slice().sort((a, b) => (b.prio - a.prio) || (b.size - a.size));
+    const boxes = [];
+    const placed = [];
+    let skipped = 0;
+
+    for (let i = 0; i < sorted.length; i++) {
+      const c = sorted[i];
+      if (!c.text) { continue; }
+      const tw = measure(c.text, c.size) + 2;
+      const th = c.size * 1.18;
+
+      let bw, bh;
+      if (c.angle) {
+        // 沿线旋转的标注：用旋转后的外接框近似，宁可多避一点也别压字
+        const rad = Math.abs(c.angle) * D2R;
+        bw = tw * Math.cos(rad) + th * Math.sin(rad);
+        bh = tw * Math.sin(rad) + th * Math.cos(rad);
+      } else {
+        bw = tw; bh = th;
+      }
+      // 点标注放在点正上方，线标注以段中点为中心
+      const bx = c.x - bw / 2;
+      const by = c.angle ? c.y - bh / 2 : c.y - bh - 3;
+
+      if (bx < 1 || by < 1 || bx + bw > w - 1 || by + bh > h - 1) { skipped++; continue; }
+
+      let hit = false;
+      for (let b = 0; b < boxes.length; b++) {
+        const o = boxes[b];
+        if (bx < o[0] + o[2] && bx + bw > o[0] && by < o[1] + o[3] && by + bh > o[1]) { hit = true; break; }
+      }
+      if (hit) { skipped++; continue; }
+
+      boxes.push([bx, by, bw, bh]);
+      // 已放下的框太多就别再加了：一屏几十个标注已经够密，再加只会互相压
+      if (boxes.length > 140) { skipped += sorted.length - i - 1; break; }
+
+      placed.push({ text: c.text, x: c.x, y: c.y, size: c.size, color: c.color,
+                    bold: c.bold, angle: c.angle, prio: c.prio });
+    }
+    return { placed, skipped };
+  }
+
+  /* ---------------- 绘制 ---------------- */
+
+  function drawVectorLayer(ctx, w, h) {
+    const zi = Math.max(Z_MIN, Math.min(Z_MAX, chooseZoom(MAP.z, 'pbf')));
+    const scale = Math.pow(2, MAP.z - zi);
+    const n = 1 << zi;
+    const pal = vecColors();
+
+    const ox = mercX(MAP.cLon, zi) - w / 2 / scale;
+    const oy = mercY(MAP.cLat, zi) - h / 2 / scale;
+    const x0 = Math.floor(ox / TILE_PX), x1 = Math.floor((ox + w / scale) / TILE_PX);
+    const y0 = Math.floor(oy / TILE_PX), y1 = Math.floor((oy + h / scale) / TILE_PX);
+
+    ctx.fillStyle = pal.bg;
+    ctx.fillRect(0, 0, w, h);
+
+    MAP.tiles = [];
+    const tiles = [];
+    const seen = new Set();
+    let want = 0, ok = 0, missing = 0, waiting = 0, zoomMiss = 0, failed = 0;
+    let verr = '';
+
+    for (let ty = y0; ty <= y1; ty++) {
+      if (ty < 0 || ty >= n) continue;
+      for (let tx = x0; tx <= x1; tx++) {
+        const wx = ((tx % n) + n) % n;
+        want++;
+        const hit = packFor(zi, wx, ty, 'pbf');
+        if (!hit.pack) {
+          missing++;
+          if (hit.inBounds) zoomMiss++;
+          continue;
+        }
+        const pack = hit.pack;
+        const e = vecEntry(pack.name, zi, wx, ty);
+        if (e.state === 'ok' && e.tile) {
+          ok++;
+          tiles.push({ tx, ty, e, pack });
+          MAP.tiles.push({ z: zi, x: wx, y: ty, pack: pack.name });
+          const names = e.names || [];
+          for (let i = 0; i < names.length; i++) seen.add(names[i]);
+        } else if (e.state === 'load') {
+          waiting++;
+          const px = Math.round((tx * TILE_PX - ox) * scale);
+          const py = Math.round((ty * TILE_PX - oy) * scale);
+          const pw = Math.round((tx + 1) * TILE_PX - ox) * 1;
+          ctx.fillStyle = 'rgba(255,255,255,.04)';
+          ctx.fillRect(px, py, Math.round(TILE_PX * scale), Math.round(TILE_PX * scale));
+          void pw;
+        } else {
+          missing++;
+          failed++;
+          if (!verr) verr = e.err || '解码失败';
+        }
+      }
+    }
+
+    /* 每个样式层单独过一遍所有瓦片，而不是逐瓦片画完所有层。
+       道路描边必须先于路面全画完，否则相邻瓦片的路面会盖住隔壁的描边，
+       接缝处出现一圈缺口。 */
+    let hitLayers = 0, feats = 0;
+    const cands = [];
+
+    for (let li = 0; li < V_STYLE.length; li++) {
+      const L = V_STYLE[li];
+      if (zi < (L.minz || 0) || zi > (L.maxz || 99)) continue;
+      let used = 0;
+
+      for (let ti = 0; ti < tiles.length; ti++) {
+        const t = tiles[ti];
+        const layer = t.e.tile.byName[L.src];
+        if (!layer) continue;
+
+        const ext = layer.extent || 4096;
+        const k = TILE_PX / ext * scale;
+        const dx = (t.tx * TILE_PX - ox) * scale;
+        const dy = (t.ty * TILE_PX - oy) * scale;
+
+        for (let fi = 0; fi < layer.features.length; fi++) {
+          const f = layer.features[fi];
+          if (L.filter && !vMatch(L.filter, f.props)) continue;
+
+          // 视口裁剪：按要素 bbox 换到屏幕坐标，整块在外面就跳过
+          const bb = f.bbox;
+          const sx0 = dx + bb.minX * k, sx1 = dx + bb.maxX * k;
+          const sy0 = dy + bb.minY * k, sy1 = dy + bb.maxY * k;
+          if (sx1 < -8 || sx0 > w + 8 || sy1 < -8 || sy0 > h + 8) continue;
+
+          if (f.type === 3 && (L.type === 'fill' || L.type === 'line')) {
+            paintArea(ctx, f, L, k, dx, dy, pal, zi);
+            used++; feats++;
+          } else if (f.type === 2 && (L.type === 'line' || L.type === 'line-label')) {
+            if (L.type === 'line') { paintLine(ctx, f, L, k, dx, dy, pal, zi); used++; feats++; }
+            else collectLineLabel(cands, f, L, k, dx, dy, pal, zi);
+          } else if (f.type === 1 && L.type === 'point-label') {
+            collectPointLabel(cands, f, L, k, dx, dy, pal, zi);
+          }
+        }
+      }
+      if (used) hitLayers++;
+    }
+
+    /* 标注最后画，压在所有要素上面 */
+    let placed = 0, skippedLabels = 0;
+    if (cands.length) {
+      const res = placeLabels(cands, w, h, (text, size) => {
+        ctx.font = labelFont(size, false);
+        return ctx.measureText(text).width;
+      });
+      placed = res.placed.length;
+      skippedLabels = res.skipped;
+      for (let i = 0; i < res.placed.length; i++) {
+        const l = res.placed[i];
+        ctx.save();
+        ctx.translate(l.x, l.y);
+        if (l.angle) ctx.rotate(l.angle * D2R);
+        ctx.font = labelFont(l.size, l.bold);
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'middle';
+        // 两遍：先描一圈背景色，再填字。底图颜色杂，不描边读不清
+        ctx.lineWidth = Math.max(2.5, l.size * 0.28);
+        ctx.strokeStyle = pal.halo;
+        ctx.lineJoin = 'round';
+        ctx.strokeText(l.text, 0, 0);
+        ctx.fillStyle = l.color || pal.label;
+        ctx.fillText(l.text, 0, 0);
+        ctx.restore();
+      }
+    }
+
+    return {
+      z: zi, want, ok, missing, waiting, zoomMiss, failed, verr,
+      feats, hitLayers, labels: placed, labelsSkipped: skippedLabels,
+      layers: Array.from(seen)
+    };
+  }
+
+  function labelFont(size, bold) {
+    return (bold ? '600 ' : '') + size + 'px system-ui,-apple-system,"Segoe UI",sans-serif';
+  }
+
+  function paintArea(ctx, f, L, k, dx, dy, pal, zi) {
+    const col = typeof L.color === 'function'
+      ? L.color(f.props, pal) : pal[L.color];
+    if (!col) return;
+
+    ctx.beginPath();
+    for (let a = 0; a < f.geom.length; a++) {
+      const part = f.geom[a];
+      if (part.length < 3) continue;
+      for (let i = 0; i < part.length; i++) {
+        const sx = dx + part[i][0] * k, sy = dy + part[i][1] * k;
+        if (i === 0) ctx.moveTo(sx, sy); else ctx.lineTo(sx, sy);
+      }
+      ctx.closePath();
+    }
+    ctx.globalAlpha = L.alpha == null ? 1 : L.alpha;
+    ctx.fillStyle = col;
+    // evenodd：洞也能挖对，不用去管环的绕向（外环顺时针、内环逆时针那条规矩
+    // 各家数据源并不都守）
+    ctx.fill('evenodd');
+    ctx.globalAlpha = 1;
+  }
+
+  function paintLine(ctx, f, L, k, dx, dy, pal, zi) {
+    const col = typeof L.color === 'function' ? L.color(f.props, pal) : pal[L.color];
+    if (!col) return;
+    const lw = styleValue(L.width, f.props, zi, pal);
+    if (!(lw > 0)) return;
+
+    const dash = typeof L.dash === 'function' ? L.dash(f.props) : L.dash;
+    ctx.setLineDash(dash || []);
+    ctx.lineJoin = 'round';
+    ctx.lineCap = 'round';
+    ctx.strokeStyle = col;
+    ctx.lineWidth = lw;
+
+    ctx.beginPath();
+    let drew = false;
+    for (let a = 0; a < f.geom.length; a++) {
+      const part = f.geom[a];
+      if (part.length < 2) continue;
+      let lx = NaN, ly = NaN, moved = false;
+      for (let i = 0; i < part.length; i++) {
+        const sx = dx + part[i][0] * k, sy = dy + part[i][1] * k;
+        if (!moved) { ctx.moveTo(sx, sy); moved = true; lx = sx; ly = sy; continue; }
+        // 屏幕距离小于 0.6px 的点丢掉：一个 z16 瓦片能有几千个顶点，不抽稀会明显掉帧
+        const ddx = sx - lx, ddy = sy - ly;
+        const last = i === part.length - 1;
+        if (!last && ddx * ddx + ddy * ddy < 0.36) continue;
+        ctx.lineTo(sx, sy);
+        lx = sx; ly = sy;
+      }
+      drew = true;
+    }
+    if (drew) ctx.stroke();
+    ctx.setLineDash([]);
+  }
+
+  function collectPointLabel(cands, f, L, k, dx, dy, pal, zi) {
+    const text = f.props[L.field];
+    if (!text) return;
+    const p = f.geom[0] && f.geom[0][0];
+    if (!p) return;
+    cands.push({
+      text: String(text),
+      x: dx + p[0] * k,
+      y: dy + p[1] * k,
+      size: styleValue(L.size, f.props, zi, pal),
+      color: pal[L.color] || pal.label,
+      bold: !!L.bold,
+      prio: (L.prio || 0) + (f.props.rank ? Math.max(0, 12 - Number(f.props.rank)) : 0),
+      angle: 0
+    });
+  }
+
+  /** 沿线标注：挑最长的一段做基线，角度太陡就放弃（竖排的路名读不了） */
+  function collectLineLabel(cands, f, L, k, dx, dy, pal, zi) {
+    const text = f.props[L.field];
+    if (!text) return;
+
+    let best = null, bestLen = 0;
+    for (let a = 0; a < f.geom.length; a++) {
+      const part = f.geom[a];
+      for (let i = 1; i < part.length; i++) {
+        const x0 = dx + part[i - 1][0] * k, y0 = dy + part[i - 1][1] * k;
+        const x1 = dx + part[i][0] * k, y1 = dy + part[i][1] * k;
+        const d = (x1 - x0) * (x1 - x0) + (y1 - y0) * (y1 - y0);
+        if (d > bestLen) { bestLen = d; best = [x0, y0, x1, y1]; }
+      }
+    }
+    if (!best) return;
+
+    let ang = Math.atan2(best[3] - best[1], best[2] - best[0]) / D2R;
+    while (ang > 90) ang -= 180;
+    while (ang < -90) ang += 180;
+    if (Math.abs(ang) > 42) return;          // 太陡，横排字压上去谁也读不出来
+
+    cands.push({
+      text: String(text),
+      x: (best[0] + best[2]) / 2,
+      y: (best[1] + best[3]) / 2,
+      size: styleValue(L.size, f.props, zi, pal),
+      color: pal[L.color] || pal.label,
+      bold: !!L.bold,
+      prio: L.prio || 0,
+      angle: ang
+    });
   }
 
   function drawMap() {
@@ -2192,10 +3097,19 @@ ${pts}
       h / 2 + mercY(lat, MAP.z) - cy0
     ];
 
-    /* ---- 底层：瓦片 或 网格 ---- */
-    const tiling = MAP.layer === 'tile' && PK.length > 0;
-    if (tiling) {
+    /* ---- 底层：矢量 / 栅格 或 网格 ---- */
+    const hasR = pkRaster();
+    const hasV = pkVector() && MVT_OK;
+    let kind = MAP.layer;
+    // 当前图层没数据就退到可用的那个，别让人对着空底图猜
+    if (kind === 'raster' && !hasR) kind = hasV ? 'vector' : 'sketch';
+    if (kind === 'vector' && !hasV) kind = hasR ? 'raster' : 'sketch';
+    const tiling = kind !== 'sketch';
+
+    if (kind === 'raster') {
       MAP.cov = drawTileLayer(ctx, w, h, T);
+    } else if (kind === 'vector') {
+      MAP.cov = drawVectorLayer(ctx, w, h);
     } else {
       MAP.cov = null;
       const step = niceStep(mpp * 72);
@@ -2291,38 +3205,23 @@ ${pts}
     /* ---- 没数据的提示：比画个空底图然后让人以为坏了强 ---- */
     const cov = MAP.cov;
     if (tiling && cov && cov.ok === 0 && cov.waiting === 0) {
-      let lines;
       if (!PK.length) {
-        lines = ['还没有离线包'];
+        hintCard(ctx, w, h, T, ['还没有离线包']);
+      } else if (cov.verr) {
+        hintCard(ctx, w, h, T, ['矢量瓦片解码失败', String(cov.verr).slice(0, 30)]);
       } else if (cov.zoomMiss > 0 && cov.zoomMiss >= cov.missing) {
         // 全都因为级别不够：说清楚该往哪调，别让人去重新下载
         const top = Math.max.apply(null, PK.map(p => p.maxz));
-        lines = ['这一级没有瓦片', '缩小到 z' + top + ' 以内就有'];
+        hintCard(ctx, w, h, T, ['这一级没有瓦片', '缩小到 z' + top + ' 以内就有']);
       } else {
-        lines = ['这里不在离线包范围内', '回下面「离线地图包」下载这一片'];
+        hintCard(ctx, w, h, T, ['这里不在离线包范围内', '回下面「离线地图包」下载这一片']);
       }
-      ctx.font = '12.5px system-ui,sans-serif';
-      ctx.textAlign = 'center';
-
-      // 宽度取最长那行的实测宽度。写死宽度就会像上一版那样，第二行顶出卡片
-      let need = 0;
-      lines.forEach(s => { need = Math.max(need, ctx.measureText(s).width); });
-      // 右边还有缩放按钮，别压上去
-      const bw = Math.min(w - 96, need + 30);
-      const lh = 21;
-      const bh = lh * lines.length + 18;
-      const bx = (w - bw) / 2, by = h / 2 - bh / 2 + 8;
-
-      ctx.fillStyle = T.card;
-      roundRect(ctx, bx, by, bw, bh, 10);
-      ctx.fill();
-      ctx.strokeStyle = T.cardLine;
-      ctx.lineWidth = 1;
-      roundRect(ctx, bx + .5, by + .5, bw - 1, bh - 1, 10);
-      ctx.stroke();
-
-      ctx.fillStyle = T.cardText;
-      lines.forEach((str, i) => ctx.fillText(str, w / 2, by + 22 + i * lh));
+    } else if (tiling && cov && cov.ok > 0 && cov.hitLayers === 0) {
+      // 瓦片解出来了，但一个样式层都没命中：说明这个包用了别的图层命名体系。
+      // 不把名字列出来，用户只会觉得"地图是空的"，而真正的原因是源换了个 schema。
+      const names = (cov.layers || []).slice(0, 4).join('、') || '（空）';
+      hintCard(ctx, w, h, T, ['矢量包读到了，但图层名不认识', names,
+        '样式按 OpenMapTiles 命名编写']);
     }
 
     /* ---- 比例尺：做成浮在图上的一块圆角标签，压住轨迹和底图都读得清 ---- */
@@ -2379,6 +3278,31 @@ ${pts}
 
     const fb = $('#mapFollow');
     if (fb) fb.classList.toggle('on', MAP.follow);
+  }
+
+  /** 图上居中的提示卡。宽度按最长一行的实测宽度算——写死会被中文顶出卡片 */
+  function hintCard(ctx, w, h, T, lines) {
+    ctx.font = '12.5px system-ui,sans-serif';
+    ctx.textAlign = 'center';
+
+    let need = 0;
+    lines.forEach(s => { need = Math.max(need, ctx.measureText(s).width); });
+    // 右边还有缩放按钮，别压上去
+    const bw = Math.min(w - 96, need + 30);
+    const lh = 21;
+    const bh = lh * lines.length + 18;
+    const bx = (w - bw) / 2, by = h / 2 - bh / 2 + 8;
+
+    ctx.fillStyle = T.card;
+    roundRect(ctx, bx, by, bw, bh, 10);
+    ctx.fill();
+    ctx.strokeStyle = T.cardLine;
+    ctx.lineWidth = 1;
+    roundRect(ctx, bx + .5, by + .5, bw - 1, bh - 1, 10);
+    ctx.stroke();
+
+    ctx.fillStyle = T.cardText;
+    lines.forEach((str, i) => ctx.fillText(str, w / 2, by + 22 + i * lh));
   }
 
   /** 文字加底衬。贴瓦片时必须加，压在任何底色上都读得清；示意图里保持轻量不加 */
@@ -2533,26 +3457,41 @@ ${pts}
     drawMap();
   }
 
+  /**
+   * 图层按钮：按 示意 → 栅格 → 矢量 循环，只列出真的有包的那几种。
+   *
+   * 做成一个循环按钮而不是下拉菜单，是因为这里最多三个选项，而地图上多一层
+   * 弹出菜单会挡住底图本身——用户切图层的目的恰恰是想看清底图。
+   */
+  function mapLayers() {
+    const out = ['sketch'];
+    if (pkRaster()) out.push('raster');
+    if (pkVector() && MVT_OK) out.push('vector');
+    return out;
+  }
+
+  const LAYER_NAME = { sketch: '本机示意', raster: '栅格地图', vector: '矢量地图' };
+
   function updateMapChip() {
     const chip = $('#mapChip');
     if (!chip) return;
-    const can = PK.length > 0;
+    const avail = mapLayers();
+    const can = avail.length > 1;
     chip.disabled = !can;
+
     if (!can) {
-      chip.textContent = '本机绘制';
-      chip.className = 'chip';
-      if (MAP.layer === 'tile') MAP.layer = 'sketch';
-      return;
-    }
-    if (MAP.layer === 'tile') {
-      chip.textContent = '离线地图';
-      chip.className = 'chip ok';
-      chip.title = '点击切回本机示意图';
-    } else {
       chip.textContent = '本机示意';
       chip.className = 'chip';
-      chip.title = '点击切到离线地图';
+      chip.title = '还没有离线包';
+      MAP.layer = 'sketch';
+      return;
     }
+    // 当前图层不可用（刚把最后一个包删了）就退到第一个可用图层
+    if (avail.indexOf(MAP.layer) < 0) MAP.layer = avail[1];
+
+    chip.textContent = LAYER_NAME[MAP.layer] || '本机示意';
+    chip.className = 'chip' + (MAP.layer === 'sketch' ? '' : ' ok');
+    chip.title = '点击切换底图（' + avail.map(k => LAYER_NAME[k]).join(' / ') + '）';
   }
 
   const mapIn = $('#mapIn'), mapOut = $('#mapOut'), mapFollow = $('#mapFollow'), mapFit = $('#mapFit');
@@ -2571,11 +3510,13 @@ ${pts}
         toast('先在下面「离线地图包」里下载一片区域');
         return;
       }
-      MAP.layer = MAP.layer === 'tile' ? 'sketch' : 'tile';
+      const avail = mapLayers();
+      const i = avail.indexOf(MAP.layer);
+      MAP.layer = avail[(i + 1) % avail.length];
       updateMapChip();
       drawMap();
-      if (MAP.layer === 'tile' && MAP.cLat !== null) {
-        // 视野里确实没有瓦片时，明确说一句，别让人对着空底图猜
+      if (MAP.layer !== 'sketch' && MAP.cLat !== null) {
+        // 视野里确实没有数据时，明确说一句，别让人对着空底图猜
         const c = MAP.cov;
         if (c && c.ok === 0 && c.waiting === 0) toast('这一片还没下载离线包');
       }
@@ -2592,8 +3533,18 @@ ${pts}
     setView: (lat, lon, z) => {
       MAP.cLat = lat; MAP.cLon = lon; MAP.z = z; MAP.follow = false; drawMap();
     },
-    zoom: mapZoom
+    zoom: mapZoom,
+
+    /* 样式引擎的纯函数，给单元测试用：表达式求值、逐级插值、标注避让 */
+    styleMatch: vMatch,
+    zoomStops,
+    roadWidth,
+    placeLabels: (cands, w, h) => placeLabels(cands, w, h, (t, s) => t.length * s * 0.62),
+    layers: mapLayers,
+    setLayer: (k) => { MAP.layer = k; updateMapChip(); drawMap(); },
+    clearTiles: mapClearTiles
   };
+
 
   /* ================= 气压 / 天气推测 ================= */
   function initPressure() {
@@ -3196,16 +4147,36 @@ ${pts}
 
   /* ================= 离线地图包（MBTiles） =================
      下载由原生做：网页只负责「要多大的范围」和「把进度画出来」。
-     瓦片数学全部在 TileMath.java 里，这里不重复实现，避免两边算出不同的张数。 */
+     瓦片数学全部在 TileMath.java 里，这里不重复实现，避免两边算出不同的张数。
+
+     两种格式，各自要自己的瓦片源：
+       png —— 栅格图片，老牌做法，任何看图的软件都能开；体积小，放大就是糊的
+       pbf —— 矢量数据，客户端自己配色和排字，任何级别都清晰；体积约 2.5 倍 */
+  const OFF_URL = {
+    png: 'https://tile.openstreetmap.org/{z}/{x}/{y}.png',
+    pbf: 'https://tiles.openfreemap.org/planet/{z}/{x}/{y}.pbf'
+  };
+
   const OFF = {
     km: 5, zMin: 13, zMax: 16,
-    url: '',
+    format: 'png',
+    url: { png: OFF_URL.png, pbf: OFF_URL.pbf },
     plan: null,
     timer: null,
     running: false
   };
 
   const offSupported = () => IN_APP && typeof APP.tilePlan === 'function';
+
+  /** 瓦片源地址够不够用：必须 http(s)，且带 {z}{x}{y} 三件套 */
+  function offUrlOk() {
+    const el = $('#offUrl');
+    if (!el) return false;
+    const u = (el.value || '').trim();
+    if (!/^https?:\/\//i.test(u)) return false;
+    return u.indexOf('{z}') >= 0 && u.indexOf('{x}') >= 0 &&
+      (u.indexOf('{y}') >= 0 || u.indexOf('{-y}') >= 0);
+  }
 
   function fmtBytes(b) {
     if (!b || b < 0) return '0 B';
@@ -3244,7 +4215,7 @@ ${pts}
       $('#btnOffline').disabled = true;
       return;
     }
-    const raw = call('tilePlan', a.lat, a.lon, OFF.km, OFF.zMin, OFF.zMax);
+    const raw = call('tilePlan', a.lat, a.lon, OFF.km, OFF.zMin, OFF.zMax, OFF.format);
     let p = null;
     try { p = raw ? JSON.parse(raw) : null; } catch (e) { p = null; }
     if (!p || !p.ok) {
@@ -3255,18 +4226,23 @@ ${pts}
     }
     OFF.plan = p;
 
+    const vec = OFF.format === 'pbf';
     const lv = (p.levels || []).map(l => 'z' + l.z + '×' + l.n).join(' · ');
     let html = '<b>' + p.tiles.toLocaleString() + '</b> 张瓦片 · 约 <b>' + fmtBytes(p.bytes) +
       '</b> · 预计 ' + fmtDur(p.seconds) +
       '<br><span class="hint" style="padding:0">' + a.src + ' ' + OFF.km + ' km 半径 · z' +
-      OFF.zMin + '–' + OFF.zMax + ' · ' + lv + '</span>';
+      OFF.zMin + '–' + OFF.zMax + ' · ' + (vec ? '矢量' : '栅格') + ' · ' + lv + '</span>';
 
     if (p.over) {
       html += '<br><span style="color:var(--danger)">超过单包上限 ' +
         p.limit.toLocaleString() + ' 张，请缩小半径或降低级别。</span>';
     }
+    if (!offUrlOk()) {
+      html += '<br><span style="color:var(--danger)">下面「高级」里的瓦片源地址不完整，' +
+        '需要 http(s) 开头并含 {z} {x} {y}。</span>';
+    }
     est.innerHTML = html;
-    $('#btnOffline').disabled = !!p.over || OFF.running;
+    $('#btnOffline').disabled = !!p.over || OFF.running || !offUrlOk();
   }
 
   function offRenderPacks(list) {
@@ -3289,7 +4265,9 @@ ${pts}
           String(when.getHours()).padStart(2, '0') + ':' + String(when.getMinutes()).padStart(2, '0')
         : '';
       const meta = p.ok
-        ? p.tiles.toLocaleString() + ' 张 · z' + p.minz + '–' + p.maxz + ' · ' + fmtBytes(p.diskBytes) + ' · ' + stamp
+        ? (p.format === 'pbf' ? '矢量' : '栅格') + ' · ' +
+          p.tiles.toLocaleString() + ' 张 · z' + p.minz + '–' + p.maxz + ' · ' +
+          fmtBytes(p.diskBytes) + ' · ' + stamp
         : (p.error || '包损坏');
       return '<div class="packitem' + (p.ok ? '' : ' bad') + '">' +
         '<div class="pi-main"><b>' + (p.title || p.name) + '</b><small>' + meta + '</small></div>' +
@@ -3390,10 +4368,13 @@ ${pts}
     if (!a) { toast('先定位或用起点'); return; }
     if (!OFF.plan) { offRefreshPlan(); return; }
     if (OFF.plan.over) { toast('范围太大，先缩小'); return; }
+    if (!offUrlOk()) { toast('瓦片源地址不完整'); return; }
 
     const url = ($('#offUrl').value || '').trim();
-    const title = a.src + ' ' + OFF.km + 'km z' + OFF.zMin + '-' + OFF.zMax;
-    const r = call('tileStart', a.lat, a.lon, OFF.km, OFF.zMin, OFF.zMax, title, url);
+    const vec = OFF.format === 'pbf';
+    const title = a.src + ' ' + OFF.km + 'km z' + OFF.zMin + '-' + OFF.zMax +
+      (vec ? ' 矢量' : '');
+    const r = call('tileStart', a.lat, a.lon, OFF.km, OFF.zMin, OFF.zMax, title, url, OFF.format);
 
     if (r === 'ok') {
       offSetRunning(true);
@@ -3426,8 +4407,55 @@ ${pts}
     if (saved) {
       if (saved.km) OFF.km = saved.km;
       if (saved.zMin && saved.zMax) { OFF.zMin = saved.zMin; OFF.zMax = saved.zMax; }
-      if (typeof saved.url === 'string') OFF.url = saved.url;
+      if (saved.format === 'pbf' || saved.format === 'png') OFF.format = saved.format;
+      if (saved.url && typeof saved.url === 'object') {
+        if (typeof saved.url.png === 'string' && saved.url.png) OFF.url.png = saved.url.png;
+        if (typeof saved.url.pbf === 'string' && saved.url.pbf) OFF.url.pbf = saved.url.pbf;
+      }
     }
+
+    /**
+     * 切格式。两种格式的瓦片源根本不是一回事（.png 和 .pbf），所以要各存一份地址，
+     * 不是把同一个地址改个后缀——真那么干的人不少，结果两边都下不下来。
+     */
+    function applyFormat(fmt) {
+      OFF.format = fmt;
+      $$('#offFormat .chip-btn').forEach(o => o.classList.toggle('on', o.dataset.fmt === fmt));
+
+      const vec = fmt === 'pbf';
+      const note = $('#offFmtNote');
+      if (note) {
+        note.hidden = !vec;
+        if (vec) {
+          note.innerHTML = '矢量包体积约为栅格的 <b>2.5 倍</b>，换来的是任意级别都不糊，' +
+            '而且有路名和地名。<br>默认源 OpenFreeMap 免费、无需密钥，请勿大范围抓取。';
+        }
+      }
+      const uh = $('#offUrlHint');
+      if (uh) {
+        uh.innerHTML = vec
+          ? '矢量瓦片是 <b>.pbf</b> 结尾的地址模板，支持 <b>{z}</b> <b>{x}</b> <b>{y}</b>。<br>' +
+            '源需要按 OpenMapTiles 命名（water / transportation / place …）；自建可用 tileserver-gl 或 tilemaker。'
+          : '支持 <b>{z}</b> <b>{x}</b> <b>{y}</b> 与 <b>{−y}</b>（TMS 行号）。<br>' +
+            '默认走 OpenStreetMap 公共瓦片服务，由志愿者出资维护，只适合小范围、低频使用。' +
+            '要下大片区域请换成自建或商业瓦片源，否则可能被限流甚至封禁。';
+      }
+      const el = $('#offUrl');
+      if (el) el.value = OFF.url[fmt] || '';
+    }
+
+    applyFormat(OFF.format);
+
+    $$('#offFormat .chip-btn').forEach(b => {
+      b.addEventListener('click', () => {
+        if (OFF.running) return;
+        // 先把当前格式手改过的地址存回去，否则切走再切回来就丢了
+        OFF.url[OFF.format] = ($('#offUrl').value || '').trim();
+        applyFormat(b.dataset.fmt);
+        savePref();
+        offRefreshPlan();
+      });
+    });
 
     $$('#offRadius .chip-btn').forEach(b => {
       b.classList.toggle('on', +b.dataset.km === OFF.km);
@@ -3452,14 +4480,18 @@ ${pts}
       });
     });
 
-    if (OFF.url) $('#offUrl').value = OFF.url;
     $('#offUrl').addEventListener('change', () => {
-      OFF.url = $('#offUrl').value.trim();
+      OFF.url[OFF.format] = ($('#offUrl').value || '').trim();
       savePref();
+      offRefreshPlan();
     });
 
     function savePref() {
-      store.set('offPref', { km: OFF.km, zMin: OFF.zMin, zMax: OFF.zMax, url: OFF.url });
+      store.set('offPref', {
+        km: OFF.km, zMin: OFF.zMin, zMax: OFF.zMax,
+        format: OFF.format,
+        url: { png: OFF.url.png, pbf: OFF.url.pbf }
+      });
     }
 
     $('#btnOffline').addEventListener('click', offStart);

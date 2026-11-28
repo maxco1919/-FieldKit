@@ -69,7 +69,7 @@ echo "  SDK  : $SDK"
 echo "== 0/6 同步网页资源 =="
 rm -rf assets/www
 mkdir -p assets/www
-cp ../index.html ../styles.css ../app.js ../data.js ../icon.svg ../manifest.webmanifest assets/www/
+cp ../index.html ../styles.css ../app.js ../data.js ../mvt.js ../icon.svg ../manifest.webmanifest assets/www/
 echo "  $(ls assets/www | wc -l) 个文件"
 
 echo "== 1/6 清理 =="

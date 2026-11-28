@@ -221,6 +221,7 @@ public final class TileStore implements AutoCloseable {
                     else if (META_BOUNDS.equals(k)) info.bounds = v;
                     else if (META_NAME.equals(k)) info.title = v;
                     else if (META_ATTRIBUTION.equals(k)) info.attribution = v;
+                    else if (META_FORMAT.equals(k)) info.format = TileFormat.normalize(v);
                 }
             }
             info.ok = info.tiles > 0;
@@ -252,6 +253,8 @@ public final class TileStore implements AutoCloseable {
         public String bounds = "";
         public String attribution = "";
         public String error = "";
+        /** png（栅格）或 pbf（矢量）。老包没有这个字段，默认栅格 */
+        public String format = TileFormat.PNG;
         public int tiles;
         public int minZoom;
         public int maxZoom;

@@ -105,9 +105,14 @@ public final class TileMath {
         return total;
     }
 
-    /** 按平均体积估算字节数 */
+    /** 按平均体积估算字节数（栅格默认值） */
     public static long estimateBytes(int tiles) {
         return (long) tiles * AVG_TILE_BYTES;
+    }
+
+    /** 按指定单张体积估算。矢量瓦片比栅格大得多，不能共用一个常数。 */
+    public static long estimateBytes(int tiles, int perTile) {
+        return (long) tiles * Math.max(1, perTile);
     }
 
     /**

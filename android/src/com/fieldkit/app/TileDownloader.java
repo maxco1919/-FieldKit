@@ -46,7 +46,7 @@ public final class TileDownloader {
 
     private static final String DEFAULT_URL = "https://tile.openstreetmap.org/{z}/{x}/{y}.png";
     private static final String UA =
-            "FieldKit/2.2 (Android; offline map prefetch; contact: FieldKitApp)";
+            "FieldKit/2.4 (Android; offline map prefetch; contact: FieldKitApp)";
 
     private static final TileData POISON = new TileData(-1, 0, 0, null);
 
@@ -74,6 +74,8 @@ public final class TileDownloader {
     private volatile String msg = "";
     private volatile long startedAt = 0L;
     private volatile boolean stop = false;
+    /** 本次任务的瓦片格式：png（栅格图片）或 pbf（矢量数据） */
+    private volatile String format = TileFormat.PNG;
     /** 下载完成后是否通过「标准只读方式重新打开」的自检 */
     private volatile boolean verified = false;
 
@@ -109,7 +111,7 @@ public final class TileDownloader {
      */
     public synchronized String start(String title, double south, double west,
                                      double north, double east, int zMin, int zMax,
-                                     String urlTemplate) {
+                                     String urlTemplate, String fmt) {
         if (running()) return "busy";
         if (app == null) return "no_ctx";
 
@@ -127,6 +129,9 @@ public final class TileDownloader {
         final int count = TileMath.countSegments(segs);
         if (count <= 0) return "empty";
         if (count > TileMath.MAX_TILES) return "too_many";
+
+        final String fmtNorm = TileFormat.normalize(fmt);
+        format = fmtNorm;
 
         final String stamp = String.format(Locale.US, "%1$tY%1$tm%1$td-%1$tH%1$tM",
                 System.currentTimeMillis());
@@ -150,7 +155,7 @@ public final class TileDownloader {
         final String attribution = attributionOf(tpl);
 
         Thread t = new Thread(() -> runJob(segs, count, out, name, titleFinal, tpl,
-                attribution, zMin, zMax, south, west, north, east), "flk-tiles");
+                attribution, zMin, zMax, south, west, north, east, fmtNorm), "flk-tiles");
         t.setDaemon(true);
         t.start();
         return "ok";
@@ -189,7 +194,7 @@ public final class TileDownloader {
     private void runJob(final int[][] segs, final int count, File out, String name,
                         String title, String tpl, String attribution,
                         int zMin, int zMax, double south, double west,
-                        double north, double east) {
+                        double north, double east, String fmt) {
         acquireWake();
         TileStore store = null;
         try {
@@ -209,7 +214,7 @@ public final class TileDownloader {
             final AtomicInteger cursor = new AtomicInteger(0);
             Thread[] ws = new Thread[WORKERS];
             for (int i = 0; i < WORKERS; i++) {
-                ws[i] = new Thread(() -> work(segs, count, cursor, q, tpl), "flk-tiles-" + i);
+                ws[i] = new Thread(() -> work(segs, count, cursor, q, tpl, fmt), "flk-tiles-" + i);
                 ws[i].start();
             }
             for (Thread w : ws) {
@@ -234,7 +239,7 @@ public final class TileDownloader {
 
             // metadata 必须在所有瓦片写完之后再写，否则打包工具可能读到半成品
             store.putMeta(TileStore.META_NAME, title);
-            store.putMeta(TileStore.META_FORMAT, "png");
+            store.putMeta(TileStore.META_FORMAT, fmt);
             store.putMeta(TileStore.META_BOUNDS,
                     TileMath.boundsString(south, west, north, east));
             store.putMeta(TileStore.META_MINZOOM, String.valueOf(zMin));
@@ -243,7 +248,8 @@ public final class TileDownloader {
             store.putMeta(TileStore.META_VERSION, "1");
             store.putMeta(TileStore.META_ATTRIBUTION, attribution);
             store.putMeta(TileStore.META_DESCRIPTION,
-                    "FieldKit 离线包 · " + tpl + " · z" + zMin + "-" + zMax);
+                    "FieldKit 离线包 · " + tpl + " · z" + zMin + "-" + zMax
+                            + " · " + fmt);
 
             int got = written.get();
             long size = store.byteSize();
@@ -326,14 +332,14 @@ public final class TileDownloader {
 
     /** 下载线程 */
     private void work(int[][] segs, int count, AtomicInteger cursor,
-                      BlockingQueue<TileData> q, String tpl) {
+                      BlockingQueue<TileData> q, String tpl, String fmt) {
         while (!stop) {
             int i = cursor.getAndIncrement();
             if (i >= count) return;
             int[] t = TileMath.tileAt(segs, i);
             if (t == null) return;
 
-            byte[] data = fetchWithRetry(tpl, t[0], t[1], t[2]);
+            byte[] data = fetchWithRetry(tpl, t[0], t[1], t[2], fmt);
             if (data == MISSING) {
                 missing.incrementAndGet();
                 done.incrementAndGet();
@@ -365,7 +371,7 @@ public final class TileDownloader {
         }
     }
 
-    private byte[] fetchWithRetry(String tpl, int z, int x, int y) {
+    private byte[] fetchWithRetry(String tpl, int z, int x, int y, String fmt) {
         String url = tpl.replace("{z}", String.valueOf(z))
                 .replace("{x}", String.valueOf(x))
                 .replace("{y}", String.valueOf(y))
@@ -378,14 +384,14 @@ public final class TileDownloader {
                     return null;
                 }
             }
-            byte[] r = fetchOnce(url);
+            byte[] r = fetchOnce(url, fmt);
             if (r != null) return r;
         }
         return null;
     }
 
     /** @return 瓦片字节 / MISSING / null（需要重试） */
-    private byte[] fetchOnce(String urlStr) {
+    private byte[] fetchOnce(String urlStr, String fmt) {
         HttpURLConnection c = null;
         try {
             c = (HttpURLConnection) new URL(urlStr).openConnection();
@@ -393,7 +399,7 @@ public final class TileDownloader {
             c.setReadTimeout(20_000);
             c.setInstanceFollowRedirects(true);
             c.setRequestProperty("User-Agent", UA);
-            c.setRequestProperty("Accept", "image/png,image/webp,image/jpeg;q=0.9,image/*;q=0.8");
+            c.setRequestProperty("Accept", TileFormat.accept(fmt));
 
             int code = c.getResponseCode();
             if (code == 404 || code == 204 || code == 410) return MISSING;
@@ -415,7 +421,10 @@ public final class TileDownloader {
                 }
                 byte[] d = bo.toByteArray();
                 // 小于 60 字节的多半是服务端返回的错误页，别写进库
-                return d.length >= 60 ? d : MISSING;
+                if (d.length < 60) return MISSING;
+                // 长度够也可能是个 HTML 错误页（200 但内容是网页）。按魔数再筛一道，
+                // 否则几千行垃圾会写进 SQLite，包看着是好的、地图却打不开。
+                return TileFormat.looksLike(fmt, d) ? d : MISSING;
             } finally {
                 try {
                     in.close();
@@ -442,6 +451,7 @@ public final class TileDownloader {
     public String stateJson() {
         long elapsed = startedAt == 0 ? 0 : (System.currentTimeMillis() - startedAt) / 1000;
         return "{\"state\":\"" + state + "\""
+                + ",\"format\":\"" + format + "\""
                 + ",\"total\":" + total
                 + ",\"done\":" + done.get()
                 + ",\"failed\":" + failed.get()
@@ -467,6 +477,7 @@ public final class TileDownloader {
             first = false;
             sb.append("{\"name\":\"").append(esc(p.name)).append('"')
                     .append(",\"title\":\"").append(esc(p.title)).append('"')
+                    .append(",\"format\":\"").append(TileFormat.normalize(p.format)).append('"')
                     .append(",\"tiles\":").append(p.tiles)
                     .append(",\"minz\":").append(p.minZoom)
                     .append(",\"maxz\":").append(p.maxZoom)

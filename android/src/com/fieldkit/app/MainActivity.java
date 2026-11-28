@@ -191,7 +191,9 @@ public class MainActivity extends Activity {
         }
         if (data == null || data.length == 0) return tileNotFound(headers);
 
-        WebResourceResponse r = new WebResourceResponse("image/png", null,
+        // 按包自带的 metadata 决定 MIME：矢量必须是 x-protobuf
+        String mime = TileServer.mimeOf(pack);
+        WebResourceResponse r = new WebResourceResponse(mime, null,
                 new java.io.ByteArrayInputStream(data));
         r.setResponseHeaders(headers);
         // 明确告诉 WebView 长度，省掉一次 chunked 判定的开销
@@ -647,7 +649,8 @@ public class MainActivity extends Activity {
          * 网页端不重复实现瓦片数学——只认这里返回的数字，两边不会漂移。
          */
         @JavascriptInterface
-        public String tilePlan(double lat, double lon, double radiusKm, int zMin, int zMax) {
+        public String tilePlan(double lat, double lon, double radiusKm, int zMin, int zMax,
+                               String format) {
             if (zMin < 0) zMin = 0;
             if (zMax > 20) zMax = 20;
             if (zMax < zMin) { int t = zMin; zMin = zMax; zMax = t; }
@@ -669,7 +672,8 @@ public class MainActivity extends Activity {
                     + ",\"south\":" + fmt(b[0]) + ",\"west\":" + fmt(b[1])
                     + ",\"north\":" + fmt(b[2]) + ",\"east\":" + fmt(b[3])
                     + ",\"tiles\":" + tiles
-                    + ",\"bytes\":" + TileMath.estimateBytes(tiles)
+                    + ",\"bytes\":" + TileMath.estimateBytes(tiles, TileFormat.avgBytes(format))
+                    + ",\"format\":\"" + TileFormat.normalize(format) + "\""
                     + ",\"seconds\":" + TileMath.estimateSeconds(tiles, 3)
                     + ",\"limit\":" + TileMath.MAX_TILES
                     + ",\"over\":" + (tiles > TileMath.MAX_TILES)
@@ -678,10 +682,11 @@ public class MainActivity extends Activity {
 
         @JavascriptInterface
         public String tileStart(double lat, double lon, double radiusKm,
-                                int zMin, int zMax, String title, String urlTemplate) {
+                                int zMin, int zMax, String title, String urlTemplate,
+                                String format) {
             double[] b = TileMath.bboxAround(lat, lon, radiusKm);
             return TileDownloader.get().start(title, b[0], b[1], b[2], b[3],
-                    zMin, zMax, urlTemplate);
+                    zMin, zMax, urlTemplate, format);
         }
 
         @JavascriptInterface

@@ -105,6 +105,23 @@ public final class TileServer {
         }
     }
 
+    /**
+     * 这个包的 MIME。
+     *
+     * <p>栅格给 image/png，矢量给 application/x-protobuf。类型给错的话浏览器
+     * 那边 <img> 会解析失败、fetch 倒是能读到字节，表现是「栅格一片空白、
+     * 矢量正常」——查起来很绕，所以这里按包自带的 metadata 老实返回。
+     */
+    public static synchronized String mimeOf(String name) {
+        TileStore s = store(name, false);
+        if (s == null) return "image/png";
+        try {
+            return TileFormat.mimeOf(s.meta(TileStore.META_FORMAT));
+        } catch (Exception e) {
+            return "image/png";
+        }
+    }
+
     /** 删包前必须先放掉句柄，否则 Windows/部分 ROM 上文件删不掉 */
     public static synchronized void drop(String name) {
         TileStore s = OPEN.remove(name);
