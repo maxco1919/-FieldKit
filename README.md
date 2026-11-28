@@ -6,6 +6,8 @@
 - 安装包 98 KB，装完即用，没信号照样能查、能算、能导航
 - 安卓 7.0 及以上（minSdk 24），targetSdk 34
 
+**[⬇ 下载最新版 APK](https://github.com/maxco1919/-FieldKit/releases/latest)** · 当前版本 [v2.0](https://github.com/maxco1919/-FieldKit/releases/tag/v2.0) · 97 KB
+
 > 内容为通用野外生存常识整理，仅作科普与应急参考，不构成医疗建议。真实险情请优先联系专业救援（中国大陆 110 / 119 / 120）。
 
 <p align="center">
@@ -47,7 +49,7 @@
 
 ### 装到手机
 
-1. 把 `dist/荒野手册.apk` 发到手机（微信文件传输助手 / QQ / 数据线均可）
+1. 从 [Releases](https://github.com/maxco1919/-FieldKit/releases/latest) 下载 `FieldKit-v2.0.apk`，或直接用仓库内的 `dist/荒野手册.apk`（同一文件）
 2. 点开安装，允许「未知来源应用」这一次
 3. 首次打开授予**定位**权限；再授予**通知**权限，否则锁屏看不到坐标
 
