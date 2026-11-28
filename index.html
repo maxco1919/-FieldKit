@@ -138,7 +138,7 @@
     </div>
 
     <div class="card">
-      <div class="card-head"><span>位置示意</span><span class="chip" id="mapChip">本机绘制</span></div>
+      <div class="card-head"><span>地图</span><button class="chip chipbtn" id="mapChip" disabled>本机绘制</button></div>
       <div class="mapbox">
         <canvas id="mapCanvas"></canvas>
         <div class="mapctl">
@@ -152,7 +152,7 @@
         <button class="btn ghost" id="btnOpenMap">在手机地图打开</button>
         <button class="btn ghost" id="btnCopyPos">复制坐标</button>
       </div>
-      <p class="hint">这张图由本机坐标和轨迹直接画，不下载地图瓦片、不联网，没信号也能看清走了多远、偏了多少。<br>右上角 <b>⤢</b> 看全程，<b>◎</b> 回到自己。<br>要看街道就点「在手机地图打开」，坐标会自动换算成高德的 GCJ-02，不会偏五百米。</p>
+      <p class="hint" id="mapHint">没有离线包时，这张图由本机坐标和轨迹直接画，不联网，没信号也能看清走了多远、偏了多少。<br>下过离线包后点右上角<b>「本机示意」</b>可切成真实街道图。<br>右上角 <b>⤢</b> 看全程，<b>◎</b> 回到自己，双指可缩放。</p>
     </div>
 
     <div class="card" id="cardOffline">

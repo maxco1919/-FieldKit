@@ -58,6 +58,19 @@ public final class TileStore implements AutoCloseable {
         return this;
     }
 
+    /**
+     * 只读打开，供渲染时反复取图用。
+     *
+     * 与 {@link #open()} 的区别：不建表、不编译写语句、不设 PRAGMA。只读库上跑
+     * DDL 会直接抛异常；而且渲染走的是每帧几十次查询的热路径，多余的准备工作
+     * 全部省掉。
+     */
+    public TileStore openRead() {
+        db = SQLiteDatabase.openDatabase(file.getAbsolutePath(), null,
+                SQLiteDatabase.OPEN_READONLY);
+        return this;
+    }
+
     /* ---------------- 写 ---------------- */
 
     /** 单张写入（自带事务）。零星补写用；批量请走 beginBatch/putTileInBatch/endBatch */

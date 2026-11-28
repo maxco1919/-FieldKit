@@ -601,11 +601,213 @@ ${pts}
   }
   $('#btnExport').addEventListener('click', exportGPX);
 
-  /* ================= 离线示意地图 =================
-     不下载瓦片：所有线条都由本机坐标直接画。没有网络、没有地图服务也能看方向关系。 */
-  const MAP = { zoom: 1, follow: true, cLat: null, cLon: null, drag: null, ptrs: new Map(), pinch: 0 };
-  const M_LAT = 110540;                       // 每度纬度约多少米
+  /* ================= 地图画布 =================
+     两种图层，共用一套 Web Mercator 投影，所以切换时视野不跳：
+
+       sketch —— 只用本机坐标和轨迹画示意图。不需要任何地图数据，永远可用。
+       tile   —— 把已下载的 MBTiles 瓦片贴上来，能看街道。没有包时不可选。
+
+     为什么必须换成 Mercator：瓦片是按 Mercator 切的，若沿用「等距圆柱 + 每像素
+     固定米数」的近似投影，贴上去的瓦片与轨迹会差几百米——而且越往南北越离谱。
+     局部小范围看着像对的，最容易上线后才被发现。 */
+
+  const Z_MIN = 3, Z_MAX = 19;
+  const TILE_PX = 256;
+  const EQ_CIRC = 40075016.686;                 // 赤道周长，米
+  const LAT_MAX = 85.05112878;                  // Mercator 的极点
+
+  const MAP = {
+    z: 16, follow: true, cLat: null, cLon: null,
+    layer: 'sketch',
+    drag: null, ptrs: new Map(), pinch: 0,
+    tiles: [],                                  // 上一帧实际画上去的瓦片（调试 / 测试用）
+    cov: null                                   // 上一帧的覆盖统计
+  };
+
+  const M_LAT = 110540;                         // 每度纬度约多少米
   const mPerDegLon = (lat) => 111320 * Math.cos(lat * D2R);
+  const clampLat = (v) => Math.max(-LAT_MAX, Math.min(LAT_MAX, v));
+
+  /* ---------------- Web Mercator ---------------- */
+
+  const worldPx = (z) => TILE_PX * Math.pow(2, z);
+
+  function mercX(lon, z) { return (lon + 180) / 360 * worldPx(z); }
+
+  function mercY(lat, z) {
+    const s = Math.sin(clampLat(lat) * D2R);
+    return (0.5 - Math.log((1 + s) / (1 - s)) / (4 * Math.PI)) * worldPx(z);
+  }
+
+  function invMercX(px, z) { return px / worldPx(z) * 360 - 180; }
+
+  function invMercY(py, z) {
+    const n = Math.PI - 2 * Math.PI * py / worldPx(z);
+    // Math.sinh 在部分旧 WebView 上没有，手写一个
+    const e = Math.exp(n);
+    return Math.atan((e - 1 / e) / 2) / D2R;
+  }
+
+  /** 画面中心纬度处，一个屏幕像素代表多少米 */
+  const metersPerPx = (lat, z) => EQ_CIRC * Math.cos(clampLat(lat) * D2R) / worldPx(z);
+
+  /* ---------------- 瓦片缓存 ---------------- */
+
+  const TILE_CACHE = new Map();       // 'pack/z/x/y' → { img, state: 'load' | 'ok' | 'bad' }
+  const TILE_URL = new Map();         // 同 key → url，避免反复问原生
+  const TILE_QUEUE = [];              // 还没开始取的瓦片
+  const TILE_LIVE = new Set();        // 正在飞的请求
+  const TILE_MAX_LIVE = 6;            // 同时最多几个请求：SQLite 是单写多读，压太多反而慢
+  const TILE_MAX_CACHE = 180;         // 缓存上限，约三屏
+
+  let PK = [];                        // 解析后的离线包列表
+
+  /* ---------------- 包 → 瓦片 ---------------- */
+
+  /** 把原生返回的包列表整理成能直接判定覆盖范围的结构 */
+  function parsePacks(list) {
+    const out = [];
+    (list || []).forEach(p => {
+      if (!p || p.ok === false || !p.name) return;
+      const b = String(p.bounds || '').split(',').map(Number);
+      const hasB = b.length === 4 && b.every(isFinite);
+      out.push({
+        name: p.name,
+        minz: p.minz || 0,
+        maxz: (p.maxz == null ? 19 : p.maxz),
+        w: hasB ? b[0] : -180, s: hasB ? b[1] : -LAT_MAX,
+        e: hasB ? b[2] : 180, n: hasB ? b[3] : LAT_MAX
+      });
+    });
+    // maxz 大的优先：同一个位置有粗包和细包时，用细的
+    out.sort((a, b) => b.maxz - a.maxz || a.minz - b.minz);
+    return out;
+  }
+
+  /** 一个瓦片覆盖的经纬度范围 */
+  function tileBBox(z, x, y) {
+    const n = Math.pow(2, z);
+    return {
+      w: x / n * 360 - 180,
+      e: (x + 1) / n * 360 - 180,
+      n: invMercY(y * TILE_PX, z),
+      s: invMercY((y + 1) * TILE_PX, z)
+    };
+  }
+
+  /**
+   * 哪张包能提供这个瓦片。
+   *
+   * 返回值带上 inBounds：位置落在包的范围里、但这个包没存这一级，和位置根本
+   * 不在任何包里，是两件完全不同的事。前者该提示"缩小一点"，后者该提示
+   * "这一片没下过"。混成一句"没有地图"会让人以为整个功能坏了。
+   */
+  function packFor(z, x, y) {
+    if (!PK.length) return { pack: null, inBounds: false };
+    const bb = tileBBox(z, x, y);
+    let inBounds = false;
+    for (let i = 0; i < PK.length; i++) {
+      const p = PK[i];
+      if (bb.e < p.w || bb.w > p.e || bb.n < p.s || bb.s > p.n) continue;
+      inBounds = true;
+      if (z >= p.minz && z <= p.maxz) return { pack: p, inBounds: true };
+    }
+    return { pack: null, inBounds };
+  }
+
+  /**
+   * 挑一个真正有瓦片的级别。
+   *
+   * MAP.z 可以是 17.3，但包里可能只存到 z16——这时不能干脆不画，而要退到
+   * z16 把瓦片放大 2.6 倍显示。地图软件放大到超过数据级别时都是这么做的
+   * （overzoom），糊一点但位置是对的，比一片空白强得多。
+   */
+  function chooseZoom(z) {
+    if (!PK.length) return Math.round(z);
+    const want = Math.round(z);
+    const offs = [0, -1, 1, -2, 2, -3, 3];
+    for (let i = 0; i < offs.length; i++) {
+      const zz = want + offs[i];
+      if (zz < Z_MIN || zz > Z_MAX) continue;
+      for (let j = 0; j < PK.length; j++) {
+        if (zz >= PK[j].minz && zz <= PK[j].maxz) return zz;
+      }
+    }
+    return want;
+  }
+
+  function tileEntry(pack, z, x, y) {
+    const key = pack + '/' + z + '/' + x + '/' + y;
+    let e = TILE_CACHE.get(key);
+    if (e) return e;
+    e = { img: null, state: 'load' };
+    TILE_CACHE.set(key, e);
+    if (TILE_LIVE.size < TILE_MAX_LIVE) startTile(key, pack, z, x, y);
+    else TILE_QUEUE.push([key, pack, z, x, y]);
+    trimTileCache();
+    return e;
+  }
+
+  function startTile(key, pack, z, x, y) {
+    let url = TILE_URL.get(key);
+    if (url === undefined) {
+      url = call('tileUrl', pack, z, x, y) || '';
+      TILE_URL.set(key, url);
+    }
+    if (!url) { settleTile(key, null); return; }
+
+    const img = new Image();
+    TILE_LIVE.add(key);
+    const settle = (ok) => { settleTile(key, ok ? img : null); };
+    img.onload = () => settle(img.naturalWidth > 0);
+    img.onerror = () => settle(false);
+    img.src = url;
+  }
+
+  function settleTile(key, img) {
+    TILE_LIVE.delete(key);
+    const e = TILE_CACHE.get(key);
+    if (e) {
+      e.state = img ? 'ok' : 'bad';
+      e.img = img;
+    }
+    // 一只补一只，保持并发数稳定
+    while (TILE_LIVE.size < TILE_MAX_LIVE && TILE_QUEUE.length) {
+      const t = TILE_QUEUE.shift();
+      startTile(t[0], t[1], t[2], t[3], t[4]);
+    }
+    scheduleMap();
+  }
+
+  function trimTileCache() {
+    if (TILE_CACHE.size <= TILE_MAX_CACHE) return;
+    for (const [k, v] of TILE_CACHE) {
+      if (TILE_CACHE.size <= TILE_MAX_CACHE) break;
+      if (v.state === 'load') continue;        // 正在取的别动
+      TILE_CACHE.delete(k);
+      TILE_URL.delete(k);
+    }
+  }
+
+  /** 包变了（新增 / 删除）就把瓦片全丢掉重来，否则会贴旧图 */
+  function mapClearTiles() {
+    TILE_CACHE.clear();
+    TILE_URL.clear();
+    TILE_QUEUE.length = 0;
+    scheduleMap();
+  }
+
+  function mapSetPacks(list) {
+    PK = parsePacks(list);
+    if (!PK.length && MAP.layer === 'tile') {
+      MAP.layer = 'sketch';
+      mapClearTiles();
+    }
+    updateMapChip();
+    scheduleMap();
+  }
+
+  /* ---------------- 绘制 ---------------- */
 
   let mapCv = null, mapCtx = null, mapTimer = null;
 
@@ -618,9 +820,15 @@ ${pts}
     const light = document.documentElement.getAttribute('data-theme') === 'light';
     return light
       ? { bg: '#eceade', grid: '#d9d5c6', track: '#0d6e5f', start: '#0d6e5f', now: '#bd3219',
-          text: '#42524a', sub: '#7d8b83', ring: 'rgba(189,50,25,.13)' }
+          text: '#42524a', sub: '#7d8b83', ring: 'rgba(189,50,25,.13)',
+          halo: 'rgba(255,255,255,.92)', wait: 'rgba(0,0,0,.05)', shade: 'rgba(20,30,25,.72)',
+          plate: 'rgba(255,255,255,.88)',
+          card: 'rgba(255,255,255,.97)', cardLine: 'rgba(0,0,0,.12)', cardText: '#22302a' }
       : { bg: '#070b09', grid: '#1b2620', track: '#4fd1a5', start: '#4fd1a5', now: '#ff6b57',
-          text: '#93a69b', sub: '#5f7169', ring: 'rgba(255,107,87,.13)' };
+          text: '#93a69b', sub: '#5f7169', ring: 'rgba(255,107,87,.13)',
+          halo: 'rgba(0,0,0,.55)', wait: 'rgba(255,255,255,.05)', shade: 'rgba(0,0,0,.72)',
+          plate: 'rgba(6,12,9,.66)',
+          card: 'rgba(16,24,20,.95)', cardLine: 'rgba(255,255,255,.14)', cardText: '#e8efe9' };
   }
 
   function niceStep(v) {
@@ -628,6 +836,71 @@ ${pts}
     const p = Math.pow(10, Math.floor(Math.log10(v)));
     const n = v / p;
     return (n <= 1 ? 1 : n <= 2 ? 2 : n <= 5 ? 5 : 10) * p;
+  }
+
+  /**
+   * 贴瓦片。返回本帧的覆盖统计，用来决定要不要提示「这里没数据」。
+   *
+   * 瓦片级别必须取整（瓦片是按整数级切好的），而 MAP.z 可以是小数——所以
+   * 用 round 得到 zi，再用 2^(MAP.z-zi) 把每张瓦片在屏幕上放大/缩小。
+   * 这就是拖动缩放时画面能连续变化、又不会每变 0.1 级就去重新取图的原因。
+   */
+  function drawTileLayer(ctx, w, h, T) {
+    const zi = Math.max(Z_MIN, Math.min(Z_MAX, chooseZoom(MAP.z)));
+    const scale = Math.pow(2, MAP.z - zi);
+    const n = 1 << zi;
+
+    // 屏幕左上角对应的世界像素（zi 尺度）
+    const ox = mercX(MAP.cLon, zi) - w / 2 / scale;
+    const oy = mercY(MAP.cLat, zi) - h / 2 / scale;
+
+    const x0 = Math.floor(ox / TILE_PX), x1 = Math.floor((ox + w / scale) / TILE_PX);
+    const y0 = Math.floor(oy / TILE_PX), y1 = Math.floor((oy + h / scale) / TILE_PX);
+
+    MAP.tiles = [];
+    let want = 0, ok = 0, missing = 0, waiting = 0, zoomMiss = 0;
+
+    for (let ty = y0; ty <= y1; ty++) {
+      if (ty < 0 || ty >= n) continue;
+      for (let tx = x0; tx <= x1; tx++) {
+        const wx = ((tx % n) + n) % n;          // 经度方向是循环的
+        // 用取整后的边界算宽高，相邻瓦片才能严丝合缝，不留一像素缝
+        const left = (tx * TILE_PX - ox) * scale;
+        const right = ((tx + 1) * TILE_PX - ox) * scale;
+        const top = (ty * TILE_PX - oy) * scale;
+        const bot = ((ty + 1) * TILE_PX - oy) * scale;
+        const px = Math.round(left), py = Math.round(top);
+        const pw = Math.round(right) - px, ph = Math.round(bot) - py;
+
+        want++;
+        const hit = packFor(zi, wx, ty);
+        if (!hit.pack) {
+          missing++;
+          // 位置在包内、只是这一级没存：单独计数，好给准确的提示
+          if (hit.inBounds) zoomMiss++;
+          continue;
+        }
+        const pack = hit.pack;
+
+        const e = tileEntry(pack.name, zi, wx, ty);
+        if (e.state === 'ok' && e.img) {
+          try {
+            ctx.drawImage(e.img, px, py, pw, ph);
+            ok++;
+            MAP.tiles.push({ z: zi, x: wx, y: ty, px, py, pw, ph, pack: pack.name });
+          } catch (err) {
+            missing++;
+          }
+        } else if (e.state === 'load') {
+          ctx.fillStyle = T.wait;
+          ctx.fillRect(px, py, pw, ph);
+          waiting++;
+        } else {
+          missing++;
+        }
+      }
+    }
+    return { z: zi, want, ok, missing, waiting, zoomMiss };
   }
 
   function drawMap() {
@@ -665,59 +938,86 @@ ${pts}
       ctx.fillText('点上面「开始定位」后这里会画出轨迹', w / 2, h / 2 + 14);
       return;
     }
+    MAP.cLat = clampLat(MAP.cLat);
 
-    const mpp = 700 / MAP.zoom / w;                    // 米 / 像素
-    const cxW = MAP.cLon * mPerDegLon(MAP.cLat);
-    const cyW = -MAP.cLat * M_LAT;
+    const mpp = metersPerPx(MAP.cLat, MAP.z);
+    const cx0 = mercX(MAP.cLon, MAP.z);
+    const cy0 = mercY(MAP.cLat, MAP.z);
     const P = (lat, lon) => [
-      w / 2 + (lon * mPerDegLon(MAP.cLat) - cxW) / mpp,
-      h / 2 + (-lat * M_LAT - cyW) / mpp
+      w / 2 + mercX(lon, MAP.z) - cx0,
+      h / 2 + mercY(lat, MAP.z) - cy0
     ];
 
-    // 网格
-    const step = niceStep(mpp * 72);
-    ctx.strokeStyle = T.grid;
-    ctx.lineWidth = 1;
-    const halfW = (w / 2) * mpp, halfH = (h / 2) * mpp;
-    for (let x = Math.ceil((cxW - halfW) / step) * step; x <= cxW + halfW; x += step) {
-      const px = Math.round(w / 2 + (x - cxW) / mpp) + .5;
-      ctx.beginPath(); ctx.moveTo(px, 0); ctx.lineTo(px, h); ctx.stroke();
-    }
-    for (let y = Math.ceil((cyW - halfH) / step) * step; y <= cyW + halfH; y += step) {
-      const py = Math.round(h / 2 + (y - cyW) / mpp) + .5;
-      ctx.beginPath(); ctx.moveTo(0, py); ctx.lineTo(w, py); ctx.stroke();
+    /* ---- 底层：瓦片 或 网格 ---- */
+    const tiling = MAP.layer === 'tile' && PK.length > 0;
+    if (tiling) {
+      MAP.cov = drawTileLayer(ctx, w, h, T);
+    } else {
+      MAP.cov = null;
+      const step = niceStep(mpp * 72);
+      const dLat = step / M_LAT;
+      const dLon = step / mPerDegLon(MAP.cLat);
+      const top = MAP.cLat + (h / 2) * mpp / M_LAT;      // 视野上边界纬度
+      const bot = MAP.cLat - (h / 2) * mpp / M_LAT;
+      const leftLon = MAP.cLon - (w / 2) * mpp / mPerDegLon(MAP.cLat);
+      const rightLon = MAP.cLon + (w / 2) * mpp / mPerDegLon(MAP.cLat);
+
+      ctx.strokeStyle = T.grid;
+      ctx.lineWidth = 1;
+      for (let la = Math.ceil(bot / dLat) * dLat; la <= top; la += dLat) {
+        const py = Math.round(P(la, MAP.cLon)[1]) + .5;
+        ctx.beginPath(); ctx.moveTo(0, py); ctx.lineTo(w, py); ctx.stroke();
+      }
+      for (let lo = Math.ceil(leftLon / dLon) * dLon; lo <= rightLon; lo += dLon) {
+        const px = Math.round(P(MAP.cLat, lo)[0]) + .5;
+        ctx.beginPath(); ctx.moveTo(px, 0); ctx.lineTo(px, h); ctx.stroke();
+      }
     }
 
-    // 轨迹
+    /* ---- 轨迹：贴了地图要加深色描边，否则亮绿压在浅色街道上看不清 ----
+       描边固定用深色而不是跟随主题：瓦片底图基本都是浅色的（OSM 标准样式），
+       浅色主题下如果按主题给白描边，等于没描。 */
+    const haloCol = 'rgba(0,0,0,.55)';
     if (S.track.length > 1) {
-      ctx.strokeStyle = T.track;
-      ctx.lineWidth = 2.4;
+      const stroke = () => {
+        ctx.beginPath();
+        for (let i = 0; i < S.track.length; i++) {
+          const p = S.track[i];
+          const xy = P(p.lat, p.lon);
+          if (i === 0) ctx.moveTo(xy[0], xy[1]);
+          else ctx.lineTo(xy[0], xy[1]);
+        }
+        ctx.stroke();
+      };
       ctx.lineJoin = 'round';
       ctx.lineCap = 'round';
-      ctx.beginPath();
-      for (let i = 0; i < S.track.length; i++) {
-        const p = S.track[i];
-        const xy = P(p.lat, p.lon);
-        if (i === 0) ctx.moveTo(xy[0], xy[1]);
-        else ctx.lineTo(xy[0], xy[1]);
+      if (tiling) {
+        ctx.strokeStyle = haloCol;
+        ctx.lineWidth = 6;
+        stroke();
       }
-      ctx.stroke();
+      ctx.strokeStyle = T.track;
+      ctx.lineWidth = 3;
+      stroke();
     }
 
-    // 起点
+    /* ---- 起点 ---- */
     if (S.start) {
       const s = P(S.start.lat, S.start.lon);
+      if (tiling) {
+        ctx.strokeStyle = haloCol;
+        ctx.lineWidth = 4;
+        ctx.beginPath(); ctx.arc(s[0], s[1], 9, 0, Math.PI * 2); ctx.stroke();
+      }
       ctx.strokeStyle = T.start;
       ctx.lineWidth = 1.5;
       ctx.beginPath(); ctx.arc(s[0], s[1], 9, 0, Math.PI * 2); ctx.stroke();
       ctx.fillStyle = T.start;
       ctx.beginPath(); ctx.arc(s[0], s[1], 4.5, 0, Math.PI * 2); ctx.fill();
-      ctx.font = '10.5px system-ui,sans-serif';
-      ctx.textAlign = 'center';
-      ctx.fillText('起点', s[0], s[1] - 14);
+      label(ctx, '起点', s[0], s[1] - 14, T, tiling);
     }
 
-    // 当前位置
+    /* ---- 当前位置 ---- */
     if (S.lat !== null) {
       const n = P(S.lat, S.lon);
 
@@ -739,33 +1039,78 @@ ${pts}
 
       ctx.fillStyle = T.now;
       ctx.beginPath(); ctx.arc(n[0], n[1], 5.5, 0, Math.PI * 2); ctx.fill();
-      ctx.strokeStyle = T.bg;
-      ctx.lineWidth = 2;
-      ctx.beginPath(); ctx.arc(n[0], n[1], 5.5, 0, Math.PI * 2); ctx.stroke();
+      ctx.strokeStyle = tiling ? haloCol : T.bg;
+      ctx.lineWidth = 2.5;
+      ctx.beginPath(); ctx.arc(n[0], n[1], 7, 0, Math.PI * 2); ctx.stroke();
     }
 
-    // 比例尺（带底衬，压住轨迹也看得清）
+    /* ---- 没数据的提示：比画个空底图然后让人以为坏了强 ---- */
+    const cov = MAP.cov;
+    if (tiling && cov && cov.ok === 0 && cov.waiting === 0) {
+      let lines;
+      if (!PK.length) {
+        lines = ['还没有离线包'];
+      } else if (cov.zoomMiss > 0 && cov.zoomMiss >= cov.missing) {
+        // 全都因为级别不够：说清楚该往哪调，别让人去重新下载
+        const top = Math.max.apply(null, PK.map(p => p.maxz));
+        lines = ['这一级没有瓦片', '缩小到 z' + top + ' 以内就有'];
+      } else {
+        lines = ['这里不在离线包范围内', '回下面「离线地图包」下载这一片'];
+      }
+      ctx.font = '12.5px system-ui,sans-serif';
+      ctx.textAlign = 'center';
+
+      // 宽度取最长那行的实测宽度。写死宽度就会像上一版那样，第二行顶出卡片
+      let need = 0;
+      lines.forEach(s => { need = Math.max(need, ctx.measureText(s).width); });
+      // 右边还有缩放按钮，别压上去
+      const bw = Math.min(w - 96, need + 30);
+      const lh = 21;
+      const bh = lh * lines.length + 18;
+      const bx = (w - bw) / 2, by = h / 2 - bh / 2 + 8;
+
+      ctx.fillStyle = T.card;
+      roundRect(ctx, bx, by, bw, bh, 10);
+      ctx.fill();
+      ctx.strokeStyle = T.cardLine;
+      ctx.lineWidth = 1;
+      roundRect(ctx, bx + .5, by + .5, bw - 1, bh - 1, 10);
+      ctx.stroke();
+
+      ctx.fillStyle = T.cardText;
+      lines.forEach((str, i) => ctx.fillText(str, w / 2, by + 22 + i * lh));
+    }
+
+    /* ---- 比例尺：做成浮在图上的一块圆角标签，压住轨迹和底图都读得清 ---- */
+    const step = niceStep(mpp * 72);
     const barPx = step / mpp;
-    ctx.globalAlpha = .82;
-    ctx.fillStyle = T.bg;
-    ctx.fillRect(0, h - 30, barPx + 14, 30);
-    ctx.fillRect(w - 62, h - 22, 62, 22);
-    ctx.globalAlpha = 1;
+    const barLabel = step >= 1000 ? (step / 1000) + ' km' : step + ' m';
+    ctx.font = '10px ui-monospace,Consolas,monospace';
+    const barTextW = ctx.measureText(barLabel).width;
+    const plateW = Math.max(barPx, barTextW) + 16;
+    // 太窄时别让标签顶到左边框
+    const plateX = 8, plateY = h - 36;
+    ctx.fillStyle = T.plate;
+    roundRect(ctx, plateX, plateY, plateW, 28, 8);
+    ctx.fill();
+
+    const barX = plateX + 8, barY = plateY + 19;
     ctx.strokeStyle = T.text;
     ctx.lineWidth = 1.5;
     ctx.beginPath();
-    ctx.moveTo(10, h - 13); ctx.lineTo(10 + barPx, h - 13);
-    ctx.moveTo(10, h - 17); ctx.lineTo(10, h - 9);
-    ctx.moveTo(10 + barPx, h - 17); ctx.lineTo(10 + barPx, h - 9);
+    ctx.moveTo(barX, barY); ctx.lineTo(barX + barPx, barY);
+    ctx.moveTo(barX, barY - 4); ctx.lineTo(barX, barY + 4);
+    ctx.moveTo(barX + barPx, barY - 4); ctx.lineTo(barX + barPx, barY + 4);
     ctx.stroke();
     ctx.fillStyle = T.text;
-    ctx.font = '10px ui-monospace,Consolas,monospace';
     ctx.textAlign = 'left';
-    ctx.fillText(step >= 1000 ? (step / 1000) + ' km' : step + ' m', 10, h - 19);
+    ctx.fillText(barLabel, barX, plateY + 12);
 
-    // 指北
+    /* ---- 指北：加圆底衬，压在亮色底图上也看得见 ---- */
     ctx.save();
     ctx.translate(16, 20);
+    ctx.fillStyle = T.plate;
+    ctx.beginPath(); ctx.arc(0, 4, 13, 0, Math.PI * 2); ctx.fill();
     ctx.strokeStyle = T.text;
     ctx.fillStyle = T.text;
     ctx.lineWidth = 1.4;
@@ -776,36 +1121,72 @@ ${pts}
     ctx.fillText('N', 0, 19);
     ctx.restore();
 
-    // 比例提示 + 跟随状态
-    ctx.fillStyle = T.sub;
+    /* ---- 右下角：米/像素 + 瓦片级别 ---- */
     ctx.font = '10px ui-monospace,Consolas,monospace';
     ctx.textAlign = 'right';
-    ctx.fillText((mpp).toFixed(mpp < 10 ? 1 : 0) + ' m/px', w - 10, h - 10);
+    const tag = (mpp).toFixed(mpp < 10 ? 1 : 0) + ' m/px' +
+      (tiling && cov ? ' · z' + cov.z : '');
+    const tagW = ctx.measureText(tag).width + 14;
+    ctx.fillStyle = T.plate;
+    roundRect(ctx, w - 10 - tagW, h - 26, tagW, 18, 6);
+    ctx.fill();
+    ctx.fillStyle = T.text;
+    ctx.fillText(tag, w - 12, h - 13);
 
     const fb = $('#mapFollow');
     if (fb) fb.classList.toggle('on', MAP.follow);
   }
 
-  function mapZoom(factor, ax, ay) {
-    const before = MAP.zoom;
-    MAP.zoom = Math.max(0.04, Math.min(12, MAP.zoom * factor));
-    if (MAP.zoom === before) return;
+  /** 文字加底衬。贴瓦片时必须加，压在任何底色上都读得清；示意图里保持轻量不加 */
+  function label(ctx, text, x, y, T, withHalo) {
+    ctx.font = '10.5px system-ui,sans-serif';
+    ctx.textAlign = 'center';
+    if (withHalo) {
+      const wd = ctx.measureText(text).width;
+      ctx.fillStyle = T.halo;
+      roundRect(ctx, x - wd / 2 - 3, y - 9, wd + 6, 13, 3);
+      ctx.fill();
+    }
+    ctx.fillStyle = T.text;
+    ctx.fillText(text, x, y);
+  }
 
-    // 还没有坐标时只改缩放，不要动中心（否则中心会变成 NaN）
-    if (MAP.cLat === null) { drawMap(); return; }
+  function roundRect(ctx, x, y, w, h, r) {
+    ctx.beginPath();
+    ctx.moveTo(x + r, y);
+    ctx.arcTo(x + w, y, x + w, y + h, r);
+    ctx.arcTo(x + w, y + h, x, y + h, r);
+    ctx.arcTo(x, y + h, x, y, r);
+    ctx.arcTo(x, y, x + w, y, r);
+    ctx.closePath();
+  }
 
-    // 以点击/双指中心为锚缩放，避免画面跳走
+  /* ---------------- 交互 ---------------- */
+
+  /**
+   * 缩放。dz 是级别增量（不是倍数）——瓦片级别本来就是 log2 尺度，
+   * 用增量算比用倍数好写，也不会在连点时累积浮点误差。
+   * 给了锚点就保持锚点下的地面不动。
+   */
+  function mapZoom(dz, ax, ay) {
+    const after = Math.max(Z_MIN, Math.min(Z_MAX, MAP.z + dz));
+    if (Math.abs(after - MAP.z) < 1e-9) return;
+
+    if (MAP.cLat === null) { MAP.z = after; drawMap(); return; }
+
     if (ax !== undefined && mapCv) {
       const box = mapCv.parentElement;
       const w = box.clientWidth, h = box.clientHeight;
-      const mpp0 = 700 / before / w;
-      const mpp1 = 700 / MAP.zoom / w;
-      const dx = (ax - w / 2) * (mpp1 - mpp0);
-      const dy = (ay - h / 2) * (mpp1 - mpp0);
-      MAP.cLon -= dx / mPerDegLon(MAP.cLat);
-      MAP.cLat += dy / M_LAT;
+      // 先记下锚点此刻对应的地面位置
+      const gLat = invMercY(mercY(MAP.cLat, MAP.z) + (ay - h / 2), MAP.z);
+      const gLon = invMercX(mercX(MAP.cLon, MAP.z) + (ax - w / 2), MAP.z);
+      MAP.z = after;
+      // 改完级别再反推中心，让那个点回到原处
+      MAP.cLat = clampLat(invMercY(mercY(gLat, MAP.z) - (ay - h / 2), MAP.z));
+      MAP.cLon = invMercX(mercX(gLon, MAP.z) - (ax - w / 2), MAP.z);
       MAP.follow = false;
     } else {
+      MAP.z = after;
       MAP.follow = false;
     }
     drawMap();
@@ -830,15 +1211,13 @@ ${pts}
     mapCv.addEventListener('pointermove', e => {
       const p = MAP.ptrs.get(e.pointerId);
       if (!p) return;
-      const box = mapCv.parentElement;
-      const w = box.clientWidth;
-      const mpp = 700 / MAP.zoom / w;
 
       if (MAP.ptrs.size >= 2) {
         p.x = e.clientX; p.y = e.clientY;
         const d = dist();
         if (MAP.pinch > 0 && d > 0) {
-          MAP.zoom = Math.max(0.04, Math.min(12, MAP.zoom * (d / MAP.pinch)));
+          const dz = Math.log2(d / MAP.pinch);
+          MAP.z = Math.max(Z_MIN, Math.min(Z_MAX, MAP.z + dz));
           MAP.pinch = d;
           MAP.follow = false;
           scheduleMap();
@@ -852,8 +1231,9 @@ ${pts}
       p.x = e.clientX; p.y = e.clientY;
       MAP.drag = { x: e.clientX, y: e.clientY };
       if (MAP.cLat === null) return;
-      MAP.cLon -= dx * mpp / mPerDegLon(MAP.cLat);
-      MAP.cLat += dy * mpp / M_LAT;
+      // 在 Mercator 像素域里移动再反算，比「纬度 × 每度米数」的近似准得多
+      MAP.cLon = invMercX(mercX(MAP.cLon, MAP.z) - dx, MAP.z);
+      MAP.cLat = clampLat(invMercY(mercY(MAP.cLat, MAP.z) - dy, MAP.z));
       MAP.follow = false;
       scheduleMap();
     });
@@ -870,7 +1250,7 @@ ${pts}
     mapCv.addEventListener('wheel', e => {
       e.preventDefault();
       const r = mapCv.getBoundingClientRect();
-      mapZoom(e.deltaY < 0 ? 1.25 : 0.8, e.clientX - r.left, e.clientY - r.top);
+      mapZoom(e.deltaY < 0 ? 0.45 : -0.45, e.clientX - r.left, e.clientY - r.top);
     }, { passive: false });
   }
 
@@ -893,24 +1273,83 @@ ${pts}
     if (S.lat !== null) eat(S.lat, S.lon);
     if (minLat > maxLat) return;
 
-    MAP.cLat = (minLat + maxLat) / 2;
+    MAP.cLat = clampLat((minLat + maxLat) / 2);
     MAP.cLon = (minLon + maxLon) / 2;
-    const spanY = Math.max(60, (maxLat - minLat) * M_LAT);
-    const spanX = Math.max(60, (maxLon - minLon) * mPerDegLon(MAP.cLat));
-    const mpp = Math.max(spanX / (w * 0.8), spanY / (h * 0.8));
-    MAP.zoom = Math.max(0.04, Math.min(12, 700 / (mpp * w)));
+
+    // 在归一化世界坐标里算跨度，再反推该用哪一级
+    const spanX = Math.abs((maxLon - minLon) / 360);
+    const spanY = Math.abs(mercY(minLat, 0) - mercY(maxLat, 0)) / TILE_PX;
+    const zx = spanX > 1e-12 ? Math.log2(w * 0.8 / (TILE_PX * spanX)) : Z_MAX;
+    const zy = spanY > 1e-12 ? Math.log2(h * 0.8 / (TILE_PX * spanY)) : Z_MAX;
+
+    // 只有单个点时也留个能看清街道的级别，别一下缩到 z19
+    const fit = Math.min(zx, zy);
+    MAP.z = Math.max(Z_MIN, Math.min(Z_MAX, isFinite(fit) ? fit : 16));
     MAP.follow = false;
     drawMap();
   }
 
+  function updateMapChip() {
+    const chip = $('#mapChip');
+    if (!chip) return;
+    const can = PK.length > 0;
+    chip.disabled = !can;
+    if (!can) {
+      chip.textContent = '本机绘制';
+      chip.className = 'chip';
+      if (MAP.layer === 'tile') MAP.layer = 'sketch';
+      return;
+    }
+    if (MAP.layer === 'tile') {
+      chip.textContent = '离线地图';
+      chip.className = 'chip ok';
+      chip.title = '点击切回本机示意图';
+    } else {
+      chip.textContent = '本机示意';
+      chip.className = 'chip';
+      chip.title = '点击切到离线地图';
+    }
+  }
+
   const mapIn = $('#mapIn'), mapOut = $('#mapOut'), mapFollow = $('#mapFollow'), mapFit = $('#mapFit');
-  if (mapIn) mapIn.addEventListener('click', () => mapZoom(1.6));
-  if (mapOut) mapOut.addEventListener('click', () => mapZoom(1 / 1.6));
+  const mapChipBtn = $('#mapChip');
+  const ZOOM_STEP = Math.log2(1.6);
+  if (mapIn) mapIn.addEventListener('click', () => mapZoom(ZOOM_STEP));
+  if (mapOut) mapOut.addEventListener('click', () => mapZoom(-ZOOM_STEP));
   if (mapFit) mapFit.addEventListener('click', fitMap);
   if (mapFollow) mapFollow.addEventListener('click', () => {
     MAP.follow = true;
     drawMap();
   });
+  if (mapChipBtn) {
+    mapChipBtn.addEventListener('click', () => {
+      if (mapChipBtn.disabled) {
+        toast('先在下面「离线地图包」里下载一片区域');
+        return;
+      }
+      MAP.layer = MAP.layer === 'tile' ? 'sketch' : 'tile';
+      updateMapChip();
+      drawMap();
+      if (MAP.layer === 'tile' && MAP.cLat !== null) {
+        // 视野里确实没有瓦片时，明确说一句，别让人对着空底图猜
+        const c = MAP.cov;
+        if (c && c.ok === 0 && c.waiting === 0) toast('这一片还没下载离线包');
+      }
+    });
+  }
+
+  /* 给测试留的探针：不参与界面逻辑，只暴露纯计算，方便断言投影与瓦片范围 */
+  window.__mapProbe = {
+    mercX, mercY, invMercX, invMercY, metersPerPx, tileBBox, fit: fitMap,
+    state: () => ({
+      z: MAP.z, cLat: MAP.cLat, cLon: MAP.cLon, layer: MAP.layer,
+      tiles: MAP.tiles.slice(), cov: MAP.cov, packs: PK.slice()
+    }),
+    setView: (lat, lon, z) => {
+      MAP.cLat = lat; MAP.cLon = lon; MAP.z = z; MAP.follow = false; drawMap();
+    },
+    zoom: mapZoom
+  };
 
   /* ================= 气压 / 天气推测 ================= */
   function initPressure() {
@@ -1589,6 +2028,8 @@ ${pts}
   function offRenderPacks(list) {
     const box = $('#offPacks');
     if (!box) return;
+    // 地图的瓦片来源就是这份列表，每次刷新都要同步，否则下完还得重启 App 才看得见
+    mapSetPacks(list);
     if (!list || !list.length) {
       box.innerHTML = '<p class="hint" style="padding:12px 0 0">本机还没有离线包。</p>';
       const chip = $('#offChip');
@@ -1617,7 +2058,11 @@ ${pts}
         const name = b.getAttribute('data-del');
         if (!window.confirm('删除离线包「' + name + '」？删除后需要重新下载。')) return;
         const r = call('tileDelete', name);
-        if (r === 'ok') { toast('已删除'); offLoadPacks(); }
+        if (r === 'ok') {
+          mapClearTiles();
+          toast('已删除');
+          offLoadPacks();
+        }
         else toast('删除失败：' + r);
       });
     });

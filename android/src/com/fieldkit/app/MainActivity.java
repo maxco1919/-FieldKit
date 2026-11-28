@@ -103,7 +103,12 @@ public class MainActivity extends Activity {
             public WebResourceResponse shouldInterceptRequest(WebView view, WebResourceRequest request) {
                 Uri u = request.getUrl();
                 if (u != null && HOST.equals(u.getHost())) {
-                    return serveAsset(u.getPath());
+                    String p = u.getPath();
+                    // /tile/{pack}/{z}/{x}/{y}.png —— 从 MBTiles 里取，不走 assets
+                    if (p != null && p.startsWith("/tile/")) {
+                        return serveTile(p);
+                    }
+                    return serveAsset(p);
                 }
                 return null;
             }
@@ -142,7 +147,62 @@ public class MainActivity extends Activity {
         requestLocationPermission();
         requestNotificationPermission();
         TileDownloader.get().init(getApplicationContext());
+        // 瓦片服务要跟下载器指向同一个目录，否则下完立刻就用不了
+        TileServer.init(TileDownloader.get().dir());
         web.loadUrl(START_URL);
+    }
+
+    /**
+     * /tile/{pack}/{z}/{x}/{y}.png
+     *
+     * <p>跑在 WebView 的 IO 线程，读 SQLite 不占 UI 线程。找不到瓦片就回 404——
+     * 前端把 404 和「还在加载」分开处理：404 说明这块区域没下过，可以干脆不画，
+     * 而不是一直等一个永远不来的响应。
+     */
+    private WebResourceResponse serveTile(String path) {
+        Map<String, String> headers = new HashMap<>();
+        headers.put("Cache-Control", "max-age=86400");
+        headers.put("Access-Control-Allow-Origin", "*");
+
+        String[] seg = path.split("/");
+        // ["", "tile", pack, z, x, "y.png"]
+        if (seg.length != 6) return tileNotFound(headers);
+
+        String pack = seg[2];
+        String ys = seg[5];
+        int dot = ys.indexOf('.');
+        if (dot > 0) ys = ys.substring(0, dot);
+
+        int z, x, y;
+        try {
+            z = Integer.parseInt(seg[3]);
+            x = Integer.parseInt(seg[4]);
+            y = Integer.parseInt(ys);
+        } catch (NumberFormatException e) {
+            return tileNotFound(headers);
+        }
+
+        byte[] data;
+        try {
+            data = TileServer.tile(pack, z, x, y);
+        } catch (Throwable t) {
+            Log.w(TAG, "读瓦片失败 " + pack + "/" + z + "/" + x + "/" + y + ": " + t);
+            return tileNotFound(headers);
+        }
+        if (data == null || data.length == 0) return tileNotFound(headers);
+
+        WebResourceResponse r = new WebResourceResponse("image/png", null,
+                new java.io.ByteArrayInputStream(data));
+        r.setResponseHeaders(headers);
+        // 明确告诉 WebView 长度，省掉一次 chunked 判定的开销
+        r.setStatusCodeAndReasonPhrase(200, "OK");
+        return r;
+    }
+
+    private static WebResourceResponse tileNotFound(Map<String, String> headers) {
+        WebResourceResponse r = new WebResourceResponse("text/plain", "utf-8", 404, "Not Found",
+                headers, null);
+        return r;
     }
 
     /** 把 assets/www 下的文件映射成虚拟域名下的资源 */
@@ -641,12 +701,30 @@ public class MainActivity extends Activity {
 
         @JavascriptInterface
         public String tileDelete(String name) {
+            // 先放掉句柄，否则文件正被 SQLite 占着，删不掉或删了还在读旧数据
+            TileServer.drop(name);
             return TileDownloader.get().deletePack(name);
         }
 
         @JavascriptInterface
         public boolean tileProbe(String name, int z, int x, int y) {
             return TileDownloader.get().probe(name, z, x, y);
+        }
+
+        /**
+         * 拼一张瓦片的 URL。
+         *
+         * 路径规则只写在原生这一处，网页层不重复实现——将来改了拦截路径，
+         * 不用同步改两处。附带效果是测试里可以把它换成 data URL，
+         * 不必真的起一个 WebView 就能验证渲染。
+         */
+        @JavascriptInterface
+        public String tileUrl(String pack, int z, int x, int y) {
+            if (!TileServer.validName(pack)) return "";
+            if (z < 0 || z > 22) return "";
+            int n = 1 << z;
+            if (x < 0 || x >= n || y < 0 || y >= n) return "";
+            return "https://" + HOST + "/tile/" + pack + "/" + z + "/" + x + "/" + y + ".png";
         }
 
         /** 瓦片包目录与占用，给界面显示「包存在哪、占了多大」 */

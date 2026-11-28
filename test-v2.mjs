@@ -13,6 +13,10 @@ const OUT = 'D:/Workbuddy/2026-11-29-02-03-26/fieldkit/shots-v2';
 fs.mkdirSync(OUT, { recursive: true });
 
 const INIT = `
+// 每次跑都是一台「刚装好的手机」。不清的话，上一次运行留下的半径档位、
+// 常亮开关会带进来，断言的基准就跟着变了——这种失败最难查。
+try { localStorage.clear(); } catch (e) {}
+
 window.__fake = {
   track: [], tracking: false, service: false, recording: false,
   session: 1000, lat: null, lon: null, alt: null, acc: 7, t: 0,
@@ -89,6 +93,14 @@ window.AndroidBridge = {
   tilePacks(){ return JSON.stringify(window.__packs); },
   tileDelete(n){ window.__packs = window.__packs.filter(p => p.name !== n); return 'ok'; },
   tileProbe(){ return true; },
+  tileUrl(pack, z, x, y){
+    window.__tileAsk = (window.__tileAsk || 0) + 1;
+    window.__lastTileUrl = { pack: pack, z: z, x: x, y: y };
+    // 8×8 纯橙 PNG。真能解码，所以 drawImage 会真的把像素写进画布
+    // 256×256 的模拟街道图（浅底 + 白色主干道 + 灰色小巷），
+    // 用它的目的是让截图能看出轨迹描边在真实底图上够不够清楚
+    return 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAQAAAAEACAIAAADTED8xAAAEtElEQVR42u3dPWoDMRAGUN//PDnAVm4CJm3AuEuRGwSSIgMmkMaFxf5I+h4MKgKeLPI8PEKsdHp7XcLjvLzU+PP99VTcPyVGj5MpAACA5fPjulH0n79KucYGACHzM3d+AAAA4O8f3N4vq8c9/7o5H01QW7Yq5RobAHTy/KPP/7HPDwAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAIACAgAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAIDjATge3fHo7gcAAIDs+wG0QFogawAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAFBAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAMDRALaI/vNXKdfYACBkfubODwAAAAAAAAAAAJALwPHojkd3PwAAAGTfD6AF0gJZAwAAQCoAG2E2wuwEAwAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAKCAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAGBvAI5Hdzy6+wEAACD7fgAtkBbIGgAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAABQQAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA/QGoL1KI2PAL4Bcg+xfg2S9+vqhS3u1TorcAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAQAEBAIAAAAAxKgDvBAlvhHkjzBthXooHAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAUEAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAvQFIjirlGhsAmLoJAgAAANACaYGsAQAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAKBHAJfrOSoAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAACA/39aN/rPX6VcYwOATp4/DcC69QMAAAAAAAAAAACQC8Dx6OMej54GwP0AAACwzf0AWiAtkDUAAACkArARZiPMTjAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAADA3gAcj+54dPcDAABA9v0AWiAtkDUAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAMC+zz/6/B/7/AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAACzAtgi+s9fpVxjA4CQ+Zk7PwAAAAAAAAAAAEBg/l9UMNka1Ee5qgAAAABJRU5ErkJggg==';
+  },
   tileInfo(){ return JSON.stringify({ dir: '/sdcard/Android/data/com.fieldkit.app/files/tiles',
     used: 0, usedText: '0 B' }); }
 };
@@ -260,13 +272,13 @@ try {
   await shot('01-back-map');
 
   // ---- 4b. 全览按钮 ----
-  const zoomBefore = await evaluate('__fk.map.zoom');
+  const zoomBefore = await evaluate('__fk.map.z');
   await evaluate('document.getElementById("mapFit").click()');
   await sleep(300);
-  const zoomAfter = await evaluate('__fk.map.zoom');
+  const zoomAfter = await evaluate('__fk.map.z');
   check('全览按钮把整段轨迹装进画面',
     zoomAfter < zoomBefore && (await evaluate('__fk.map.follow')) === false,
-    `zoom ${zoomBefore.toFixed(2)} → ${zoomAfter.toFixed(2)}`);
+    `z ${zoomBefore.toFixed(2)} → ${zoomAfter.toFixed(2)}`);
   await sleep(2400);           // 等 toast 自己消失，免得挡住截图里的起点标记
   await shot('01b-back-fit');
   await evaluate('document.getElementById("btnTrack").scrollIntoView({ block: "center" })');
@@ -428,11 +440,139 @@ try {
   await sleep(2600);          // 等 toast 自己消失，别挡住截图里的按钮
   await shot('05-offline-packs');
 
+  // ---- 10c. 瓦片渲染器（MapLibre 那套数学里最小的一份，够贴图就行）----
+  const merc = await evaluate(`(function(){
+    const P = __mapProbe;
+    return {
+      eqX: P.mercX(0, 0), eqY: P.mercY(0, 0),
+      topY: P.mercY(85.05112878, 0), botY: P.mercY(-85.05112878, 0),
+      rt: Math.abs(P.invMercY(P.mercY(39.9087, 12), 12) - 39.9087),
+      rtX: Math.abs(P.invMercX(P.mercX(116.3975, 9), 9) - 116.3975),
+      mpp16: P.metersPerPx(39.9087, 16),
+      mpp15: P.metersPerPx(39.9087, 15),
+      bb: P.tileBBox(15, 26980, 12409)
+    };
+  })()`);
+
+  check('Mercator：(0,0) 落在世界像素正中', 
+    Math.abs(merc.eqX - 128) < 1e-9 && Math.abs(merc.eqY - 128) < 1e-9,
+    'x=' + merc.eqX + ' y=' + merc.eqY);
+  check('Mercator：±85.0511° 正好贴住世界上下边缘',
+    Math.abs(merc.topY) < 1e-6 && Math.abs(merc.botY - 256) < 1e-6,
+    'top=' + merc.topY.toFixed(9) + ' bot=' + merc.botY.toFixed(9));
+  check('Mercator：经纬往返无损', merc.rt < 1e-9 && merc.rtX < 1e-9,
+    '纬度误差 ' + merc.rt.toExponential(1) + '，经度误差 ' + merc.rtX.toExponential(1));
+  check('米/像素：z16 在北京约 1.83 m，每降一级翻倍',
+    Math.abs(merc.mpp16 - 1.8323) < 0.01 && Math.abs(merc.mpp15 - merc.mpp16 * 2) < 1e-6,
+    'z16=' + merc.mpp16.toFixed(4) + ' z15=' + merc.mpp15.toFixed(4));
+  check('瓦片经纬度范围与独立算法一致',
+    Math.abs(merc.bb.w - 116.411133) < 1e-5 && Math.abs(merc.bb.e - 116.422119) < 1e-5 &&
+    Math.abs(merc.bb.n - 39.968701) < 1e-5 && Math.abs(merc.bb.s - 39.960280) < 1e-5,
+    merc.bb.w.toFixed(6) + ',' + merc.bb.s.toFixed(6) + ',' + merc.bb.e.toFixed(6) + ',' + merc.bb.n.toFixed(6));
+
+  check('有离线包后图层按钮可以点',
+    (await evaluate(`document.getElementById("mapChip").disabled`)) === false);
+
+  await evaluate(`__mapProbe.setView(39.9069, 116.4074, 15)`);
+  await sleep(300);
+  await evaluate(`document.getElementById("mapChip").click()`);
+  await sleep(1800);
+
+  const st1 = await evaluate(`__mapProbe.state()`);
+  check('切到离线地图后真的贴上了瓦片',
+    st1.layer === 'tile' && !!st1.cov && st1.cov.ok > 0,
+    st1.cov ? 'z' + st1.cov.z + ' 画了 ' + st1.cov.ok + '/' + st1.cov.want : '无统计');
+  check('瓦片级别取整，不出现 z15.4 这种不存在的级别',
+    !!st1.cov && st1.cov.z === 15 && Number.isInteger(st1.cov.z), st1.cov ? 'z' + st1.cov.z : '-');
+  check('这一屏全在包范围内，没有缺瓦片',
+    !!st1.cov && st1.cov.missing === 0 && st1.cov.ok === st1.cov.want,
+    st1.cov ? st1.cov.ok + '/' + st1.cov.want + '，缺 ' + st1.cov.missing : '-');
+  check('用的是 XYZ 行号而非 TMS（天安门在北纬，y 应接近 12416）',
+    st1.tiles.length > 0 && st1.tiles.some(t => t.y === 12416) &&
+    st1.tiles.every(t => t.y > 12400 && t.y < 12430),
+    st1.tiles.map(t => t.x + '/' + t.y).join(' '));
+
+  const px = await evaluate(`(function(){
+    const cv = document.getElementById("mapCanvas");
+    const ctx = cv.getContext("2d");
+    const d = ctx.getImageData(Math.round(cv.width * 0.86), Math.round(cv.height * 0.12), 1, 1).data;
+    return [d[0], d[1], d[2]];
+  })()`);
+  // 测试瓦片是浅米色（约 233,229,220）。不再贴图的话这里是纯黑底色 #070b09
+  check('瓦片像素真的写进了画布（不是只改了状态）',
+    px[0] > 180 && px[1] > 180 && px[2] > 170,
+    'rgb(' + px.join(',') + ')');
+
+  await evaluate(`document.getElementById("mapCanvas").scrollIntoView({ block: "center" })`);
+  await sleep(350);
+  await shot('06-map-tiles');
+
+  // 放大到超过包的最高级别（包只到 z16）：应该拿 z16 的瓦片放大显示，
+  // 而不是因为「这一级没有瓦片」就整片空白
+  await evaluate(`__mapProbe.setView(39.9069, 116.4074, 18.4)`);
+  await sleep(1000);
+  const stHi = await evaluate(`__mapProbe.state()`);
+  check('放大超出包的级别时退到最高可用级放大显示（overzoom）',
+    !!stHi.cov && stHi.cov.z === 16 && stHi.cov.ok > 0,
+    stHi.cov ? 'z' + stHi.cov.z + ' 画了 ' + stHi.cov.ok + '/' + stHi.cov.want : '无统计');
+
+  await shot('06c-map-overzoom');
+
+  // 缩小到低于包的最低级别（包从 z13 起）：应该退到 z13 缩小显示
+  await evaluate(`__mapProbe.setView(39.9069, 116.4074, 11.2)`);
+  await sleep(1000);
+  const stLo = await evaluate(`__mapProbe.state()`);
+  check('缩小到包的级别之外时退到最低可用级',
+    !!stLo.cov && stLo.cov.z === 13 && stLo.cov.ok > 0,
+    stLo.cov ? 'z' + stLo.cov.z + ' 画了 ' + stLo.cov.ok + '/' + stLo.cov.want : '无统计');
+
+  await shot('06d-map-zoomout');
+
+  // 回到街道级别再看浅色主题：浮层配色要跟着翻，否则白底衬配浅灰字就看不见了
+  await evaluate(`__mapProbe.setView(39.9069, 116.4074, 15)`);
+  await sleep(600);
+  await evaluate(`document.getElementById("btnTheme").click()`);
+  await sleep(600);
+  check('浅色主题下地图仍然贴着瓦片',
+    (await evaluate(`__mapProbe.state().cov.ok`)) > 0,
+    'theme=' + (await evaluate(`document.documentElement.getAttribute("data-theme")`)));
+  await evaluate(`document.getElementById("mapCanvas").scrollIntoView({ block: "center" })`);
+  await sleep(300);
+  await shot('06e-map-tiles-light');
+  await evaluate(`document.getElementById("btnTheme").click()`);
+  await sleep(400);
+
+  await evaluate(`document.getElementById("mapChip").click()`);
+  await sleep(400);
+  const st2 = await evaluate(`__mapProbe.state()`);
+  check('切回示意图后不再画瓦片', st2.layer === 'sketch' && st2.cov === null, st2.layer);
+
+  await evaluate(`document.getElementById("mapChip").click()`);
+  await sleep(300);
+  await evaluate(`__mapProbe.setView(30.0, 100.0, 15)`);
+  await sleep(700);
+  const st3 = await evaluate(`__mapProbe.state()`);
+  check('移到包外时如实报「一张也没有」，不假装有图',
+    !!st3.cov && st3.cov.ok === 0 && st3.cov.missing === st3.cov.want,
+    st3.cov ? st3.cov.ok + '/' + st3.cov.want : '-');
+
+  await evaluate(`document.getElementById("mapCanvas").scrollIntoView({ block: "center" })`);
+  await sleep(300);
+  await shot('06b-map-outside');
+
+  // 回到轨迹所在位置，后面的删除断言还要用这个视图
+  await evaluate(`__mapProbe.setView(39.9069, 116.4074, 15)`);
+  await sleep(300);
+
   await evaluate(`window.confirm = function () { return true; };`);
   await evaluate(`document.querySelector("#offPacks .del").click()`);
   await sleep(500);
   check('删除后列表回到空状态',
     (await evaluate(`document.getElementById("offPacks").textContent`)).indexOf('本机还没有离线包') >= 0);
+  check('删掉最后一个包后图层按钮自动变灰、退回示意图',
+    (await evaluate(`document.getElementById("mapChip").disabled`)) === true &&
+    (await evaluate(`__mapProbe.state().layer`)) === 'sketch',
+    await evaluate(`document.getElementById("mapChip").textContent`));
 
   // ---- 11. 布局无横向溢出 ----
   const overflow = await evaluate(`

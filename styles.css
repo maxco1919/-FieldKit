@@ -111,6 +111,16 @@ main{
 .chip.ok{color:var(--accent);border-color:var(--accent-dim);background:color-mix(in srgb,var(--accent) 12%,transparent)}
 .chip.bad{color:var(--danger);border-color:color-mix(in srgb,var(--danger) 40%,var(--line))}
 
+/* 可点的 chip（图层切换）：要清掉 button 的默认外观，但保留 chip 的胶囊形 */
+.chipbtn{
+  font-family:inherit;background:transparent;cursor:pointer;
+  transition:border-color .15s,color .15s;
+}
+.chipbtn:not(:disabled):hover{color:var(--fg);border-color:var(--muted)}
+.chipbtn:not(:disabled):active{transform:scale(.95)}
+.chipbtn:disabled{cursor:default;opacity:.6}
+.chipbtn.ok:not(:disabled){cursor:pointer}
+
 .chipgroup{display:flex;align-items:center;gap:6px;justify-content:flex-end;flex-wrap:wrap}
 
 /* ---------- 现在页 ---------- */
