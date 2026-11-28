@@ -40,6 +40,18 @@ OUT="build"
 KS="debug.keystore"
 APK_NAME="荒野手册.apk"
 
+# 版本号的唯一真相：version.txt 第一行 versionCode，第二行 versionName
+if [ ! -f version.txt ]; then
+  echo "  缺少 version.txt（第一行 versionCode，第二行 versionName）"
+  exit 1
+fi
+VERSION_CODE="$(sed -n '1p' version.txt | tr -d '[:space:]')"
+VERSION_NAME="$(sed -n '2p' version.txt | tr -d '[:space:]')"
+if [ -z "$VERSION_CODE" ] || [ -z "$VERSION_NAME" ]; then
+  echo "  version.txt 格式不对"
+  exit 1
+fi
+
 echo "== 环境检查 =="
 missing=""
 for f in "$JAVA" "$JAVAC" "$AAPT2" "$ANDROID_JAR"; do
@@ -74,8 +86,8 @@ echo "== 2/6 编译资源 (aapt2) =="
   --java "$OUT/gen" \
   --min-sdk-version 24 \
   --target-sdk-version 34 \
-  --version-code 2 \
-  --version-name "2.0" \
+  --version-code "$VERSION_CODE" \
+  --version-name "$VERSION_NAME" \
   --auto-add-overlay
 
 echo "== 3/6 编译 Java =="

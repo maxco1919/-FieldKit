@@ -128,6 +128,7 @@
     // 原生能力状态
     tracking: false,        // 后台服务正在记轨迹
     serviceOn: false,       // 后台服务在跑（含只显示坐标模式）
+    profileLabel: null,     // 原生采样档位，如「省电 · 静止」
     session: 0,             // 原生轨迹的会话号，变了就说明被清空过
     ledOn: false,           // 相机闪光灯
     screenOn: store.get('screenOn', false),
@@ -394,6 +395,7 @@
 
     S.tracking = !!st.tracking;
     S.serviceOn = !!st.service;
+    S.profileLabel = st.profileLabel || null;
 
     // 会话号变了说明原生那边清空或重开过，本地要跟着重置
     if (st.session && st.session !== S.session) {
@@ -445,6 +447,18 @@
       chip.textContent = '已停止'; chip.className = 'chip';
     } else {
       chip.textContent = '未记录'; chip.className = 'chip';
+    }
+
+    // 原生采样档位：让用户看得见当前是不是在省电
+    const pc = $('#profileChip');
+    if (pc) {
+      if (IN_APP && S.serviceOn && S.profileLabel) {
+        pc.textContent = S.profileLabel;
+        pc.style.display = '';
+        pc.className = 'chip' + (S.profileLabel.indexOf('省电') === 0 ? ' ok' : '');
+      } else {
+        pc.style.display = 'none';
+      }
     }
 
     const btn = $('#btnTrack');

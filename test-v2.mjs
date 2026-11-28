@@ -16,7 +16,8 @@ const INIT = `
 window.__fake = {
   track: [], tracking: false, service: false, recording: false,
   session: 1000, lat: null, lon: null, alt: null, acc: 7, t: 0,
-  led: false, screen: false
+  led: false, screen: false,
+  profile: 'still', profileLabel: '省电 · 静止'
 };
 function __dist(pts) {
   const R = 6371008.8, D2R = Math.PI / 180;
@@ -43,6 +44,7 @@ window.AndroidBridge = {
     for (const p of f.track) if (p[2] != null && (maxAlt === null || p[2] > maxAlt)) maxAlt = p[2];
     return JSON.stringify({
       tracking: f.tracking, service: f.service, recording: f.recording,
+      profile: f.profile, profileLabel: f.profileLabel,
       session: f.session, count: f.track.length, dist: __dist(f.track),
       maxAlt, lat: f.lat, lon: f.lon, alt: f.alt, acc: f.acc, t: f.t
     });
@@ -237,6 +239,8 @@ try {
   check('后台记录按钮文案符合 App 环境',
     (await evaluate('document.getElementById("btnTrack").textContent')).indexOf('开始后台记录') >= 0,
     await evaluate('document.getElementById("btnTrack").textContent'));
+  check('服务未启动时隐藏采样档位徽章',
+    (await evaluate('document.getElementById("profileChip").style.display')) === 'none');
   await shot('01c-track-card');
   await evaluate('document.getElementById("main").scrollTop = 0');
   await evaluate('document.getElementById("mapFollow").click()');
@@ -265,6 +269,15 @@ try {
   check('锁屏坐标开关拉起了后台服务', await evaluate('__fake.service') === true);
   check('开关状态与原生一致', await evaluate('document.getElementById("swLock").checked') === true);
   check('状态徽章更新', (await evaluate('document.getElementById("bgChip").textContent')) === '锁屏可见');
+  await evaluate('document.querySelector(\'[data-target="back"]\').click()');
+  await sleep(300);
+  await evaluate('__fk.pull()');     // 主动拉一次原生状态，不必等 4 秒轮询
+  await sleep(150);
+  check('服务运行时显示原生采样档位',
+    (await evaluate('document.getElementById("profileChip").textContent')) === '省电 · 静止',
+    await evaluate('document.getElementById("profileChip").textContent'));
+  await evaluate('document.querySelector(\'[data-target="tools"]\').click()');
+  await sleep(200);
 
   await shot('02-tools');
 

@@ -6,7 +6,7 @@
 - 安装包 98 KB，装完即用，没信号照样能查、能算、能导航
 - 安卓 7.0 及以上（minSdk 24），targetSdk 34
 
-**[⬇ 下载最新版 APK](https://github.com/maxco1919/-FieldKit/releases/latest)** · 当前版本 [v2.0](https://github.com/maxco1919/-FieldKit/releases/tag/v2.0) · 97 KB
+**[⬇ 下载最新版 APK](https://github.com/maxco1919/-FieldKit/releases/latest)** · 当前版本 [v2.1](https://github.com/maxco1919/-FieldKit/releases/tag/v2.1) · 100 KB
 
 > 内容为通用野外生存常识整理，仅作科普与应急参考，不构成医疗建议。真实险情请优先联系专业救援（中国大陆 110 / 119 / 120）。
 
@@ -113,6 +113,30 @@ dist/荒野手册.html
 
 手机 GPS 输出 WGS-84，高德 / 腾讯地图用 GCJ-02。直接丢过去在国内偏移 500–800 米（实测北京偏移 **555 米**）。跳转前先做 WGS-84 → GCJ-02 换算，只在国境范围内生效。
 
+### 低功耗采样（v2.1）
+
+v2.0 的定位请求是 `1000ms / 0m`——**每秒一次，无论走没走**。这是长线徒步最大的耗电源。
+
+省电的主杠杆是**定位间隔**，它直接决定 GPS 芯片的占空比；距离阈值只是额外过滤，不是省电手段。所以按移动状态分四档：
+
+| 档位 | 间隔 | 距离阈值 | 触发条件 | 相比 v2.0 |
+|---|---|---|---|---|
+| `wait` 定位中 | 3 s | 0 | 刚启动，拿到首个可用定位前 | — |
+| `walk` 徒步 | 20 s | 5 m | 默认档，速度 < 7 m/s | 约 1/20 |
+| `fast` 快速 | 8 s | 5 m | 速度 ≥ 7 m/s（骑行 / 车载） | 约 1/8 |
+| `still` 省电 | 60 s | **0** | 连续静止 90 秒 | 约 1/60 |
+
+**这里有个必须绕开的坑：静止档的距离阈值必须是 0。** 如果按直觉设成 80 米，设备静止后就不再产生位置更新，服务永远收不到回调，也就永远发现不了用户重新开始走动——会卡在省电档里再也出不来，轨迹从那一刻起全是断的。所以静止档保留「每分钟一次心跳」，靠时间而非距离保证可恢复性。
+
+其余两条设计：
+
+- **切换带驻留期**（45 秒），避免 GPS 抖动导致定位会话被反复重建，重建本身也耗电；
+- **但从静止恢复必须立即响应**，不受驻留期限制，否则用户走出几十米才被记录。
+
+记点规则也随档位变：静止档要求位移 ≥ 25 米才记，否则每分钟往原地堆一个重复点，既让轨迹文件膨胀，也让「轨迹点数」这个指标失去意义。
+
+决策逻辑抽在 `TrackPolicy` 里，不 import 任何 Android 类，因此可以用纯 JDK 跑单元测试，不必为验证几条阈值去开模拟器。当前采样档位会显示在「返回」页本段行程卡片上（`省电 · 静止` / `标准 · 徒步` / `高精度 · 移动`），也写进锁屏通知，用户能看出现在是不是在省电。
+
 ---
 
 ## 四、目录结构
@@ -135,10 +159,13 @@ fieldkit/
 ├─ android/
 │  ├─ AndroidManifest.xml        11 项权限 + 服务声明 + queries
 │  ├─ build-apk.sh               手动构建链（aapt2→javac→d8→zipalign→apksigner）
+│  ├─ version.txt                版本号唯一来源：第一行 code，第二行 name
 │  ├─ debug.keystore             本机首次构建自动生成，不入库
 │  ├─ src/com/fieldkit/app/
-│  │  ├─ MainActivity.java       原生外壳 + 桥接，582 行
-│  │  └─ TrackService.java       后台轨迹服务，544 行
+│  │  ├─ MainActivity.java       原生外壳 + 桥接
+│  │  ├─ TrackService.java       后台轨迹服务（前台服务 + 通知）
+│  │  └─ TrackPolicy.java        采样策略，纯逻辑、不依赖 Android，可单测
+│  ├─ test/TrackPolicyTest.java  策略单元测试，24 项断言，纯 JDK 运行
 │  ├─ res/
 │  │  ├─ mipmap-*/ic_launcher.png   5 套密度图标
 │  │  ├─ drawable/ic_stat.xml       通知栏图标
@@ -146,7 +173,7 @@ fieldkit/
 │  └─ assets/www/                网页资源（由根目录同步而来）
 │
 └─ dist/
-   ├─ 荒野手册.apk                98 KB，可直接安装
+   ├─ 荒野手册.apk                100 KB，可直接安装
    └─ 荒野手册.html               111 KB，单文件离线版
 ```
 
@@ -169,7 +196,7 @@ fieldkit/
 | `keepScreenOn(on)` | void | 屏幕常亮开关 |
 | `beginTrack(record)` | string | 启动前台服务；`record=false` 时只显示坐标不记轨迹 |
 | `endTrack()` | void | 停止服务 |
-| `trackState()` | JSON string | 服务状态 + 最新坐标 + 点数 / 距离 / 最高海拔 |
+| `trackState()` | JSON string | 服务状态 + 最新坐标 + 点数 / 距离 / 最高海拔 + 采样档位（`profile` / `profileLabel`） |
 | `trackSince(from)` | JSON array | 第 `from` 个点之后的轨迹点 `[[lat,lon,alt,t],…]` |
 | `clearTrack()` | void | 清空轨迹（保留起点） |
 | `setRecording(rec)` | void | 切换「记轨迹 / 只显示坐标」 |
@@ -211,7 +238,25 @@ cd android && bash build-apk.sh
 # 产物：../dist/荒野手册.apk
 ```
 
-改版本号在 `android/build-apk.sh` 的 `--version-code` / `--version-name`。
+**改版本号只改 `android/version.txt`**，第一行 `versionCode`，第二行 `versionName`：
+
+```
+3
+2.1
+```
+
+脚本会读出来注入 `aapt2`，并且 `AndroidManifest.xml` 里**故意不写** versionCode / versionName。原因见踩坑表——`aapt2` 的注入参数不会覆盖 manifest 里的显式声明，两边各写一份必然对不上，v2.1 构建时就踩过这个坑（改了脚本，APK 里仍是旧版本号）。
+
+### 跑策略单元测试
+
+采样决策逻辑在 `TrackPolicy` 里，不依赖 Android，可以用纯 JDK 直接跑：
+
+```bash
+cd android
+javac -encoding UTF-8 -d /tmp/tpt src/com/fieldkit/app/TrackPolicy.java test/TrackPolicyTest.java
+java -Dfile.encoding=UTF-8 -cp /tmp/tpt com.fieldkit.app.TrackPolicyTest
+# 通过 24 项，失败 0 项
+```
 
 ### 打包单文件 HTML
 
@@ -234,10 +279,11 @@ node test-v2.mjs                  # 24 项断言 + 截图到 shots-v2/
 
 ### 已验证
 
-- **网页层 24 项断言全过**：定位链路、轨迹补齐、地图绘制、全览缩放、坐标换算、开关状态、主题重绘、零 JS 异常、零横向溢出
+- **网页层 26 项断言全过**：定位链路、轨迹补齐、地图绘制、全览缩放、坐标换算、开关状态、采样档位显示、主题重绘、零 JS 异常、零横向溢出
+- **采样策略 24 项单测全过**（纯 JDK，无需模拟器）：间隔单调性、静止档距离阈值为 0、档位决策、驻留期滞回、静止恢复立即响应、各档位记点条件
 - **日出日落算法** 对表 5 地：北京 07:13 / 16:51、广州 06:49 / 17:40、赤道、特罗姆瑟（正确判定极夜），与中国气象台误差 1–2 分钟
 - **定位全流程**：模拟 GPS 向北移动 550 米，显示「556 米 / 起点在南 180°」，与 haversine 计算一致
-- **APK 静态校验**：权限清单 11 项、`foregroundServiceType=0x8`（location）、dex 内含 `TrackService` / `setTorchMode` / `MediaStore` / `peekStateJson`、`<queries>` 声明、启动入口与图标正确、v2 + v3 签名验证通过、APK 内资源与源码逐字节一致
+- **APK 静态校验**：权限清单 11 项、`foregroundServiceType=0x8`（location）、dex 内含 `TrackService` / `TrackPolicy` / `setTorchMode` / `MediaStore` / `peekStateJson`、`<queries>` 声明、启动入口与图标正确、版本号注入正确（`versionCode=3` / `versionName=2.1`）、v2 + v3 签名验证通过、APK 内资源与源码逐字节一致
 
 ### 未验证
 
@@ -262,6 +308,9 @@ node test-v2.mjs                  # 24 项断言 + 截图到 shots-v2/
 | Android 11 包可见性 | 装了高德却跳浏览器 | Manifest 加 `<queries>` 声明 amap 包名与 scheme |
 | 普通 App 不能画锁屏 | —— | 用 `VISIBILITY_PUBLIC` 常驻通知在锁屏展示坐标，这是合规且唯一可行的做法 |
 | 二进制资源按 utf-8 文本返回 | 图片 / 字体可能损坏 | `WebResourceResponse` 对二进制资源传 `null` 编码 |
+| `aapt2` 的版本注入参数不覆盖 manifest 显式声明 | 改了脚本里的 `--version-code 3`，构建出来的 APK 仍是 2.0 | manifest 里**不写** versionCode / versionName，版本号只留 `version.txt` 一处 |
+| XML 注释里写了 `--` | `aapt2` 报 `not well-formed`，构建直接失败 | XML 注释中 `--` 非法，把参数名改写掉 |
+| 自适应采样的静止档把距离阈值设大 | 静止后不再产生回调 → 永远发现不了重新移动，卡在省电档 | 静止档 `minDistance = 0`，用时间保底心跳；这条有单测守着 |
 
 ---
 
@@ -269,7 +318,7 @@ node test-v2.mjs                  # 24 项断言 + 截图到 shots-v2/
 
 - **没有离线街道图瓦片**。地图是本机坐标直接画的示意图（轨迹、距离、方位、比例尺），能判断走了多远、偏了多少，但看不到街道。要看街道必须跳高德，需联网。
 - **锁屏只能显示通知，不是壁纸级常驻**。要往锁屏上一直画东西需要系统级权限，普通应用做不到。
-- **后台续航**。前台服务持续取点会明显耗电，长线徒步建议配充电宝；目前无低功耗策略（见下）。
+- **后台续航**。v2.1 起按移动状态自动分档采样（静止 60 秒一次、徒步 20 秒一次），比 v2.0 的每秒采样省得多，但**没有真机实测数据**，长线徒步仍建议配充电宝。锁定静止档后，最快也要一分钟才能发现你重新出发。
 - **没有真机验证**（见第七节）。
 - **知识库为通用常识整理**，不针对特定地区物种与法规，采食类内容请以当地实际为准。
 
@@ -277,11 +326,11 @@ node test-v2.mjs                  # 24 项断言 + 截图到 shots-v2/
 
 ## 十、后续可做
 
-1. **低功耗记录策略**：移动超过 50 米才唤醒定位，省一半电
-2. **离线瓦片地图**：MBTiles 预下载一个省，几十到几百 MB，才是真正意义的离线街道图
-3. **收藏点**：水源、避难所、营地标记，带备注和距离
-4. **轨迹回放与海拔剖面图**
-5. **多语言**：目前全中文
+1. **离线瓦片地图**：MBTiles 预下载一个省，几十到几百 MB，才是真正意义的离线街道图
+2. **收藏点**：水源、避难所、营地标记，带备注和距离
+3. **轨迹回放与海拔剖面图**
+4. **多语言**：目前全中文
+5. **电量实测**：当前的低功耗策略只有逻辑单测，还缺真机上的实际耗电对比数据
 
 ---
 

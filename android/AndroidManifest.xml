@@ -1,8 +1,8 @@
 <?xml version="1.0" encoding="utf-8"?>
+<!-- 版本号不写在这里：由 build-apk.sh 从 version.txt 读取后注入。
+     aapt2 的版本注入参数不会覆盖 manifest 里的显式声明，两边各写一份必然对不上。 -->
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
-    package="com.fieldkit.app"
-    android:versionCode="2"
-    android:versionName="2.0">
+    package="com.fieldkit.app">
 
     <uses-sdk android:minSdkVersion="24" android:targetSdkVersion="34" />
 

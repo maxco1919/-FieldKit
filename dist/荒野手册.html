@@ -124,6 +124,8 @@ main{
 .chip.ok{color:var(--accent);border-color:var(--accent-dim);background:color-mix(in srgb,var(--accent) 12%,transparent)}
 .chip.bad{color:var(--danger);border-color:color-mix(in srgb,var(--danger) 40%,var(--line))}
 
+.chipgroup{display:flex;align-items:center;gap:6px;justify-content:flex-end;flex-wrap:wrap}
+
 /* ---------- 现在页 ---------- */
 .hero{text-align:center;padding:8px 0 16px}
 .clock{font-size:54px;line-height:1;font-weight:600;letter-spacing:-.02em}
@@ -517,7 +519,7 @@ main{
     </div>
 
     <div class="card">
-      <div class="card-head"><span>本段行程</span><span class="chip" id="trackChip">未记录</span></div>
+      <div class="card-head"><span>本段行程</span><span class="chipgroup"><span class="chip" id="profileChip" style="display:none"></span><span class="chip" id="trackChip">未记录</span></span></div>
       <div class="backgrid">
         <div><b class="mono" id="trackDist">0</b><small>距离 km</small></div>
         <div><b class="mono" id="trackAlt">—</b><small>最高海拔 m</small></div>
@@ -1275,6 +1277,7 @@ window.CHECKLIST = [
     // 原生能力状态
     tracking: false,        // 后台服务正在记轨迹
     serviceOn: false,       // 后台服务在跑（含只显示坐标模式）
+    profileLabel: null,     // 原生采样档位，如「省电 · 静止」
     session: 0,             // 原生轨迹的会话号，变了就说明被清空过
     ledOn: false,           // 相机闪光灯
     screenOn: store.get('screenOn', false),
@@ -1541,6 +1544,7 @@ window.CHECKLIST = [
 
     S.tracking = !!st.tracking;
     S.serviceOn = !!st.service;
+    S.profileLabel = st.profileLabel || null;
 
     // 会话号变了说明原生那边清空或重开过，本地要跟着重置
     if (st.session && st.session !== S.session) {
@@ -1592,6 +1596,18 @@ window.CHECKLIST = [
       chip.textContent = '已停止'; chip.className = 'chip';
     } else {
       chip.textContent = '未记录'; chip.className = 'chip';
+    }
+
+    // 原生采样档位：让用户看得见当前是不是在省电
+    const pc = $('#profileChip');
+    if (pc) {
+      if (IN_APP && S.serviceOn && S.profileLabel) {
+        pc.textContent = S.profileLabel;
+        pc.style.display = '';
+        pc.className = 'chip' + (S.profileLabel.indexOf('省电') === 0 ? ' ok' : '');
+      } else {
+        pc.style.display = 'none';
+      }
     }
 
     const btn = $('#btnTrack');

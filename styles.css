@@ -109,6 +109,8 @@ main{
 .chip.ok{color:var(--accent);border-color:var(--accent-dim);background:color-mix(in srgb,var(--accent) 12%,transparent)}
 .chip.bad{color:var(--danger);border-color:color-mix(in srgb,var(--danger) 40%,var(--line))}
 
+.chipgroup{display:flex;align-items:center;gap:6px;justify-content:flex-end;flex-wrap:wrap}
+
 /* ---------- 现在页 ---------- */
 .hero{text-align:center;padding:8px 0 16px}
 .clock{font-size:54px;line-height:1;font-weight:600;letter-spacing:-.02em}

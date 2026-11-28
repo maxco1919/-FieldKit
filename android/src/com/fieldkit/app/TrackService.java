@@ -62,10 +62,17 @@ public class TrackService extends Service implements LocationListener {
     private double maxAlt = Double.NaN;
 
     private Location lastFix;
+    private long lastFixT = 0L;
     private long lastAddT = 0L;
     private long lastSaveT = 0L;
     private long lastNotifT = 0L;
     private String lastNotifText = "";
+
+    /* 低功耗采样状态：档位由 TrackPolicy 决定，见该类的注释 */
+    private String profile = TrackPolicy.WAIT;
+    private long profileSince = 0L;
+    private long stillMs = 0L;
+    private long lastEvalT = 0L;
 
     public static TrackService get() {
         return live;
@@ -117,13 +124,10 @@ public class TrackService extends Service implements LocationListener {
 
     private void startLocation() {
         if (lm == null) return;
+        profile = TrackPolicy.WAIT;
+        profileSince = System.currentTimeMillis();
+        requestUpdates();
         try {
-            if (lm.isProviderEnabled(LocationManager.GPS_PROVIDER)) {
-                lm.requestLocationUpdates(LocationManager.GPS_PROVIDER, 1000L, 0f, this);
-            }
-            if (lm.isProviderEnabled(LocationManager.NETWORK_PROVIDER)) {
-                lm.requestLocationUpdates(LocationManager.NETWORK_PROVIDER, 5000L, 5f, this);
-            }
             Location l = lm.getLastKnownLocation(LocationManager.GPS_PROVIDER);
             if (l == null) l = lm.getLastKnownLocation(LocationManager.NETWORK_PROVIDER);
             if (l != null) onLocationChanged(l);
@@ -131,8 +135,44 @@ public class TrackService extends Service implements LocationListener {
             Log.w(TAG, "没有定位权限", e);
             notifyText("未获得定位权限，无法记录");
         } catch (Exception e) {
-            Log.w(TAG, "启动定位失败", e);
+            Log.w(TAG, "读取上次位置失败", e);
         }
+    }
+
+    /**
+     * 按当前档位重新注册定位请求。间隔（minTime）直接决定 GPS 芯片占空比，
+     * 是省电的主要杠杆；距离阈值刻意设小，保证静止时仍有心跳回调。
+     */
+    private void requestUpdates() {
+        if (lm == null) return;
+        try {
+            lm.removeUpdates(this);
+            long mt = TrackPolicy.minTime(profile);
+            float md = TrackPolicy.minDistance(profile);
+            if (lm.isProviderEnabled(LocationManager.GPS_PROVIDER)) {
+                lm.requestLocationUpdates(LocationManager.GPS_PROVIDER, mt, md, this);
+            }
+            if (lm.isProviderEnabled(LocationManager.NETWORK_PROVIDER)) {
+                // 基站定位本身省电，但静止时也无需频繁唤醒
+                lm.requestLocationUpdates(LocationManager.NETWORK_PROVIDER,
+                        Math.max(mt, 15_000L), Math.max(md, 10f), this);
+            }
+        } catch (SecurityException e) {
+            Log.w(TAG, "没有定位权限", e);
+            notifyText("未获得定位权限，无法记录");
+        } catch (Exception e) {
+            Log.w(TAG, "注册定位失败", e);
+        }
+    }
+
+    private void switchProfile(String next, long now) {
+        if (next.equals(profile)) return;
+        Log.i(TAG, "采样档位 " + profile + " -> " + next
+                + "（间隔 " + TrackPolicy.minTime(next) + "ms）");
+        profile = next;
+        profileSince = now;
+        requestUpdates();
+        updateNotification(lastFix, lastFix != null && lastFix.hasAccuracy() ? lastFix.getAccuracy() : 999, now);
     }
 
     private void stopTracking() {
@@ -161,42 +201,65 @@ public class TrackService extends Service implements LocationListener {
         double acc = loc.hasAccuracy() ? loc.getAccuracy() : 999.0;
         long now = loc.getTime() > 0 ? loc.getTime() : System.currentTimeMillis();
 
-        // 太差的点只用来更新通知，不进轨迹
+        // 太差的点只用来更新通知，既不进轨迹也不参与档位判断
         boolean usable = acc <= 100.0;
 
         if (usable) {
-            double lat = loc.getLatitude(), lon = loc.getLongitude();
-            double alt = loc.hasAltitude() ? loc.getAltitude() : Double.NaN;
+            boolean first = (lastFix == null);
+            double d = first ? 0.0 : lastFix.distanceTo(loc);
+            // 间隔基于「上次定位时间」，不是「上次记点时间」——否则静止久了 dt 会虚高，
+            // 让瞬移过滤和速度推算全部失真
+            long dt = (first || lastFixT == 0) ? 0L : Math.max(1L, now - lastFixT);
 
-            boolean add = false;
-            if (lastFix == null) {
-                add = true;
+            double speed = loc.hasSpeed() ? loc.getSpeed() : (dt > 0 ? d * 1000.0 / dt : 0.0);
+
+            // 连续静止时长：位移小且速度慢才算，慢走不该被当成静止
+            if (!first && d < TrackPolicy.STILL_RADIUS_M && speed < TrackPolicy.MOVE_SPEED) {
+                stillMs += dt;
             } else {
-                double d = lastFix.distanceTo(loc);
-                long dt = Math.max(1L, now - lastAddT);
-                // 15 米或 30 秒才记一个点；同时排除瞬移（>30 m/s 基本是定位跳点）
-                if (d > 15.0 || dt > 30000L) {
-                    if (d / (dt / 1000.0) < 30.0) add = true;
-                }
+                stillMs = 0;
+            }
+
+            evaluateProfile(speed, now);
+
+            boolean add = first || TrackPolicy.shouldAddPoint(profile, d, dt);
+            // 排除瞬移。只在间隔足够长时才算速度上限，否则 GPS 抖动会被误判成瞬移
+            if (add && !first && dt >= 3_000L && d * 1000.0 / dt > 30.0) {
+                add = false;
             }
 
             if (add) {
-                if (lastFix != null) dist += lastFix.distanceTo(loc);
+                if (!first) dist += d;
+                double alt = loc.hasAltitude() ? loc.getAltitude() : Double.NaN;
                 if (!Double.isNaN(alt) && (Double.isNaN(maxAlt) || alt > maxAlt)) maxAlt = alt;
 
                 synchronized (lock) {
-                    pts.add(new double[]{lat, lon, alt, (double) now});
+                    pts.add(new double[]{loc.getLatitude(), loc.getLongitude(), alt, (double) now});
                     if (pts.size() > 4000) pts.remove(0);
                 }
                 lastAddT = now;
-                lastFix = loc;
                 maybeSave();
-            } else {
-                lastFix = loc;
             }
+
+            lastFix = loc;
+            lastFixT = now;
         }
 
         updateNotification(loc, acc, now);
+    }
+
+    /** 评估采样档位。节流到 15 秒一次，避免频繁重建定位会话本身成为耗电源 */
+    private void evaluateProfile(double speed, long now) {
+        if (now - lastEvalT < 15_000L) return;
+        lastEvalT = now;
+
+        // 刚启动：拿到首个可用定位后立即定档，不必等驻留期
+        if (TrackPolicy.WAIT.equals(profile)) {
+            switchProfile(speed >= TrackPolicy.FAST_SPEED ? TrackPolicy.FAST : TrackPolicy.WALK, now);
+            return;
+        }
+        String next = TrackPolicy.decide(speed, stillMs, now - profileSince, profile);
+        if (!next.equals(profile)) switchProfile(next, now);
     }
 
     @Override
@@ -312,7 +375,8 @@ public class TrackService extends Service implements LocationListener {
             }
             sb.append("  ·  ").append(n).append(" 点  ").append(fmtDist(dist));
         }
-        if (!recording) sb.insert(0, "");
+        // 采样档位：让用户在锁屏上就能看出当前是否处于省电状态
+        sb.append("  ·  ").append(TrackPolicy.label(profile));
 
         lastNotifText = sb.toString();
         NotificationManager nm = (NotificationManager) getSystemService(Context.NOTIFICATION_SERVICE);
@@ -442,6 +506,7 @@ public class TrackService extends Service implements LocationListener {
         float ma = p.getFloat("maxAlt", Float.NaN);
         return "{" +
                 "\"tracking\":false,\"service\":false,\"recording\":false," +
+                "\"profile\":\"off\",\"profileLabel\":\"未在记录\"," +
                 "\"session\":" + p.getLong("session", 0L) + "," +
                 "\"count\":" + list.size() + "," +
                 "\"dist\":" + String.format(Locale.US, "%.1f", (double) p.getFloat("dist", 0f)) + "," +
@@ -483,6 +548,8 @@ public class TrackService extends Service implements LocationListener {
                 "\"tracking\":" + (started && recording) + "," +
                 "\"service\":" + started + "," +
                 "\"recording\":" + recording + "," +
+                "\"profile\":\"" + profile + "\"," +
+                "\"profileLabel\":\"" + TrackPolicy.label(profile) + "\"," +
                 "\"session\":" + session + "," +
                 "\"count\":" + n + "," +
                 "\"dist\":" + String.format(Locale.US, "%.1f", dist) + "," +
@@ -530,6 +597,9 @@ public class TrackService extends Service implements LocationListener {
         dist = 0.0;
         maxAlt = Double.NaN;
         lastFix = null;
+        lastFixT = 0L;
+        stillMs = 0L;
+        lastEvalT = 0L;
         session = System.currentTimeMillis();
         savePoints();
         saveHeader();
