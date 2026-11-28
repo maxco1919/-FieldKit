@@ -1,0 +1,30 @@
+# ===== 构建产物 =====
+android/build/
+android/assets/www/
+dist/*.idsig
+
+# ===== 签名密钥（含私钥，绝不入库）=====
+# 首次执行 build-apk.sh 会自动生成本地证书
+android/debug.keystore
+*.keystore
+*.jks
+*.p12
+
+# ===== 工具链（JDK / Android SDK，体积达数百 MB）=====
+.tools/
+
+# ===== 测试临时文件 =====
+shots-v2/.prof*/
+shots-v2/report.json
+.devprofile*/
+report.json
+*.log
+
+# ===== 系统与编辑器 =====
+.DS_Store
+Thumbs.db
+desktop.ini
+.vscode/
+.idea/
+*.swp
+shots-v2/

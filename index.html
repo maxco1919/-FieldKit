@@ -1,0 +1,296 @@
+<!doctype html>
+<html lang="zh-CN" data-theme="dark">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover,maximum-scale=1,user-scalable=no">
+<meta name="theme-color" content="#0a0e0c">
+<meta name="description" content="完全离线的户外生存工具：定位、罗盘、返程导航、生存知识库与求救信号。">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-title" content="荒野手册">
+<title>荒野手册 · FieldKit</title>
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" href="icon.svg" type="image/svg+xml">
+<link rel="apple-touch-icon" href="icon.svg">
+<link rel="stylesheet" href="styles.css">
+</head>
+<body>
+
+<header class="topbar">
+  <div class="brand">
+    <b>荒野手册</b>
+    <span>FieldKit</span>
+  </div>
+  <div class="stats">
+    <span class="dot" id="gpsDot"><i></i>GPS</span>
+    <span class="dot" id="netDot"><i></i>离线</span>
+  </div>
+  <button class="iconbtn" id="btnTheme" title="切换日间/夜间模式" aria-label="切换主题">◐</button>
+</header>
+
+<main id="main">
+
+  <!-- ============ 现在 ============ -->
+  <section class="page active" id="page-now">
+    <div class="hero">
+      <div class="clock mono" id="clock">--:--</div>
+      <div class="date" id="dateLine">正在读取时间</div>
+      <div class="phase" id="dayPhase"></div>
+    </div>
+
+    <div class="card">
+      <div class="card-head"><span>位置</span><span class="chip" id="locChip">未定位</span></div>
+      <div class="coords" id="coords">—— ——</div>
+      <div class="row3">
+        <div><b class="mono" id="altVal">—</b><small>海拔 m</small></div>
+        <div><b class="mono" id="accVal">—</b><small>精度 m</small></div>
+        <div><b class="mono" id="spdVal">—</b><small>速度 km/h</small></div>
+      </div>
+      <button class="btn ghost" id="btnLocate">开始定位</button>
+    </div>
+
+    <div class="card">
+      <div class="card-head"><span>日照</span><span class="chip" id="sunChip">需定位</span></div>
+      <div class="sunline">
+        <div>日出<b class="mono" id="sunriseVal">—</b></div>
+        <div style="text-align:right">日落<b class="mono" id="sunsetVal">—</b></div>
+      </div>
+      <div class="daybar"><i id="dayFill"></i></div>
+      <div class="hint" id="dayLeft">开始定位后计算剩余日照</div>
+    </div>
+
+    <div class="card">
+      <div class="card-head"><span>气压与天气</span><span class="chip" id="wxChip">检测中</span></div>
+      <div id="wxBody" class="hint">正在检测设备传感器…</div>
+    </div>
+
+    <div class="card">
+      <div class="card-head"><span>快速行动</span></div>
+      <div class="btnrow">
+        <button class="btn ghost" id="btnQuickStart">设为起点</button>
+        <button class="btn danger" id="btnQuickSos">SOS 求救</button>
+      </div>
+    </div>
+
+    <div class="card warn">
+      <div class="card-head"><span>如果此刻迷路</span></div>
+      <ol class="steps">
+        <li><b>停下</b>。不要再「往前走走看」。</li>
+        <li>回忆最后一次确定位置的时间、方向、走了多久。</li>
+        <li>看天色，判断还能走多久。</li>
+        <li>定计划：原地扎营发信号，还是沿地形下撤。</li>
+      </ol>
+      <p class="hint">恐慌会让人绕圈。停下来的人更容易被找到。</p>
+    </div>
+  </section>
+
+  <!-- ============ 罗盘 ============ -->
+  <section class="page" id="page-compass">
+    <div class="compass-wrap">
+      <div class="compass-ring"></div>
+      <svg class="compass-svg" id="compassSvg" viewBox="0 0 200 200" aria-label="罗盘刻度"></svg>
+      <div class="needle" id="needle" style="transform:translate(-50%,-100%) rotate(0deg)">
+        <svg width="18" height="76" viewBox="0 0 18 76" style="position:absolute;left:-9px;bottom:0">
+          <path d="M9 0 L18 76 L9 64 L0 76 Z" fill="var(--accent)"/>
+        </svg>
+      </div>
+      <div class="hub"></div>
+    </div>
+
+    <div class="heading-read">
+      <b class="mono" id="headingDeg">—</b><span>°</span>
+      <small id="headingDir">等待传感器</small>
+    </div>
+
+    <div class="card">
+      <div class="card-head"><span>目标方位</span><span class="chip" id="lockChip">未锁定</span></div>
+      <div class="hint" id="lockInfo">把手机平放，朝向你想记住的方向，然后点下面的按钮。</div>
+      <div class="btnrow">
+        <button class="btn ghost" id="btnLock">锁定此方位</button>
+        <button class="btn ghost" id="btnToStart">指向起点</button>
+      </div>
+      <div class="out" id="lockOut" hidden></div>
+    </div>
+
+    <div class="card">
+      <div class="card-head"><span>校准提示</span></div>
+      <p class="hint">读数跳动或明显偏北时：手持手机在空中画「8」字 3–5 次。<br>远离磁铁、金属栏杆、车内音响和充电宝，这些会让罗盘偏十几度甚至几十度。</p>
+      <p class="hint"><b>网页罗盘精度低于专业指北针</b>，只作参考和趋势判断。</p>
+    </div>
+  </section>
+
+  <!-- ============ 返回 ============ -->
+  <section class="page" id="page-back">
+    <div class="card">
+      <div class="card-head"><span>返程导航</span><span class="chip" id="backChip">未设起点</span></div>
+      <div class="big-dist"><b class="mono" id="backDist">—</b><small>米回到起点</small></div>
+      <div class="arrowbox">
+        <svg id="backArrow" viewBox="0 0 100 100" aria-label="回到起点方向">
+          <circle cx="50" cy="50" r="46" fill="none" stroke="var(--line)" stroke-dasharray="2 5"/>
+          <path d="M50 10 L63 48 L50 41 L37 48 Z" fill="var(--accent)"/>
+        </svg>
+      </div>
+      <div class="hint" id="backHint">在出发地按下「设此处为起点」，迷路时这里会告诉你往回走的方向。</div>
+      <div class="btnrow">
+        <button class="btn" id="btnSetStart">设此处为起点</button>
+        <button class="btn ghost" id="btnClearTrack">清空轨迹</button>
+      </div>
+    </div>
+
+    <div class="card">
+      <div class="card-head"><span>位置示意</span><span class="chip" id="mapChip">本机绘制</span></div>
+      <div class="mapbox">
+        <canvas id="mapCanvas"></canvas>
+        <div class="mapctl">
+          <button class="mapbtn" id="mapFit" aria-label="全览轨迹">⤢</button>
+          <button class="mapbtn" id="mapIn" aria-label="放大">＋</button>
+          <button class="mapbtn" id="mapOut" aria-label="缩小">－</button>
+          <button class="mapbtn on" id="mapFollow" aria-label="回到当前位置">◎</button>
+        </div>
+      </div>
+      <div class="btnrow">
+        <button class="btn ghost" id="btnOpenMap">在手机地图打开</button>
+        <button class="btn ghost" id="btnCopyPos">复制坐标</button>
+      </div>
+      <p class="hint">这张图由本机坐标和轨迹直接画，不下载地图瓦片、不联网，没信号也能看清走了多远、偏了多少。<br>右上角 <b>⤢</b> 看全程，<b>◎</b> 回到自己。<br>要看街道就点「在手机地图打开」，坐标会自动换算成高德的 GCJ-02，不会偏五百米。</p>
+    </div>
+
+    <div class="card">
+      <div class="card-head"><span>本段行程</span><span class="chip" id="trackChip">未记录</span></div>
+      <div class="backgrid">
+        <div><b class="mono" id="trackDist">0</b><small>距离 km</small></div>
+        <div><b class="mono" id="trackAlt">—</b><small>最高海拔 m</small></div>
+        <div><b class="mono" id="trackPts">0</b><small>轨迹点</small></div>
+      </div>
+      <button class="btn" id="btnTrack" style="margin-top:12px">开始后台记录（锁屏也记）</button>
+      <button class="btn ghost" id="btnExport" style="margin-top:8px">导出 GPX 轨迹文件</button>
+      <p class="hint" id="trackNote">不点开始，锁屏后网页会停，轨迹就是断的</p>
+    </div>
+
+    <div class="card">
+      <div class="card-head"><span>原路返回的三个提醒</span></div>
+      <ul class="steps">
+        <li>回程不要抄近路，绕开陡坡和密林。</li>
+        <li>每走 10 分钟回头看一眼，记住回头时的地形长什么样。</li>
+        <li>天黑前 1 小时还没到，就地扎营比摸黑赶路安全。</li>
+      </ul>
+    </div>
+  </section>
+
+  <!-- ============ 知识 ============ -->
+  <section class="page" id="page-guide">
+    <div class="searchbar">
+      <input id="q" type="search" placeholder="搜索：净水 · 失温 · 北极星 · 绳结" autocomplete="off">
+    </div>
+    <div class="chips" id="catChips"></div>
+    <div id="guideList"></div>
+    <p class="hint" style="text-align:center;padding:16px 8px 0">
+      内容为通用生存常识，仅作科普与应急参考。<br>真实险情请优先联系当地救援（国内 110 / 119 / 120）。
+    </p>
+  </section>
+
+  <!-- ============ 工具 ============ -->
+  <section class="page" id="page-tools">
+    <div class="card sos">
+      <div class="card-head"><span>求救信号</span><span class="chip">摩斯 SOS</span></div>
+      <button class="sosbtn" id="btnSos">S O S</button>
+      <p class="hint">屏幕白色频闪 + 蜂鸣 + 震动，按 <b>三短三长三短</b> 循环。举向搜救方向，或对着天空反射。</p>
+    </div>
+
+    <div class="card">
+      <div class="card-head"><span>照明</span><span class="chip" id="ledChip">检测中</span></div>
+      <button class="btn" id="btnLed">打开相机闪光灯</button>
+      <div class="btnrow">
+        <button class="btn ghost" id="btnTorch">常亮白屏</button>
+        <button class="btn ghost" id="btnStrobe">爆闪模式</button>
+      </div>
+      <p class="hint">闪光灯是真的 LED，亮度远高于屏幕，但长时间开会烫手、耗电明显。<br>屏幕亮度调到最高时，白屏也能顶一阵。</p>
+    </div>
+
+    <div class="card">
+      <div class="card-head"><span>屏幕与锁屏</span><span class="chip" id="bgChip">未开启</span></div>
+      <label class="field switch">
+        <span>屏幕常亮</span>
+        <input type="checkbox" id="swScreen">
+      </label>
+      <label class="field switch">
+        <span>锁屏显示坐标</span>
+        <input type="checkbox" id="swLock">
+      </label>
+      <p class="hint">「锁屏显示坐标」会拉起一条常驻通知，把实时坐标放在锁屏和通知栏上——它同时也是后台记录轨迹的前提。<br>如果锁屏后坐标不更新：到系统设置把本应用的位置权限改成「始终允许」，并关闭它的电池优化。</p>
+    </div>
+
+    <div class="card">
+      <div class="card-head"><span>求生计算器</span></div>
+      <div class="field">
+        <label for="inWeight">体重 kg</label>
+        <input id="inWeight" type="number" inputmode="decimal" value="55" min="20" max="160">
+      </div>
+      <div class="field">
+        <label for="inAct">活动强度</label>
+        <select id="inAct">
+          <option value="1">静坐/休息</option>
+          <option value="1.5">轻装徒步</option>
+          <option value="2" selected>重装/高温</option>
+        </select>
+      </div>
+      <div class="out">每日饮水需求约 <b id="outWater">—</b> 升</div>
+
+      <div class="field" style="margin-top:14px">
+        <label for="inDist">距离 km</label>
+        <input id="inDist" type="number" inputmode="decimal" value="5" min="0" step="0.5">
+      </div>
+      <div class="field">
+        <label for="inClimb">累计爬升 m</label>
+        <input id="inClimb" type="number" inputmode="decimal" value="300" min="0" step="50">
+      </div>
+      <div class="out">预计耗时 <b id="outTime">—</b> 小时<span id="outTimeNote"></span></div>
+    </div>
+
+    <div class="card">
+      <div class="card-head"><span>出发前清单</span><span class="chip" id="checkCount">0 / 12</span></div>
+      <div id="checkList"></div>
+      <button class="btn ghost" id="btnResetCheck" style="margin-top:12px">重置清单</button>
+    </div>
+
+    <div class="card">
+      <div class="card-head"><span>摩斯电码</span><span class="chip" id="morseHint">点按字母听</span></div>
+      <div class="morse-tbl" id="morseTbl"></div>
+    </div>
+  </section>
+
+</main>
+
+<nav class="tabbar" id="tabbar">
+  <button class="tab on" data-target="now">
+    <svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="8"/><path d="M12 8v4l3 2"/></svg>
+    <span>现在</span>
+  </button>
+  <button class="tab" data-target="compass">
+    <svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M15.5 8.5l-2 5-5 2 2-5z"/></svg>
+    <span>罗盘</span>
+  </button>
+  <button class="tab" data-target="back">
+    <svg viewBox="0 0 24 24"><path d="M4 12h11"/><path d="M9 7l-5 5 5 5"/><path d="M20 6v6a3 3 0 0 1-3 3h-2"/></svg>
+    <span>返回</span>
+  </button>
+  <button class="tab" data-target="guide">
+    <svg viewBox="0 0 24 24"><path d="M5 4h9a3 3 0 0 1 3 3v13H8a3 3 0 0 1-3-3z"/><path d="M17 7h2v13h-2"/><path d="M8 8h6M8 12h6"/></svg>
+    <span>知识</span>
+  </button>
+  <button class="tab" data-target="tools">
+    <svg viewBox="0 0 24 24"><path d="M14.5 4.5a4 4 0 0 0 5 5L21 8v10a3 3 0 0 1-3 3H6a3 3 0 0 1-3-3V6a3 3 0 0 1 3-3h8z"/><path d="M8 12h5M8 16h8"/></svg>
+    <span>工具</span>
+  </button>
+</nav>
+
+<div class="flash-layer" id="flashLayer">
+  <button class="exit" id="flashExit">停止</button>
+</div>
+
+<div id="toast"></div>
+
+<script src="data.js"></script>
+<script src="app.js"></script>
+</body>
+</html>

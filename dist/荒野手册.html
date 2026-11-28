@@ -1,0 +1,2738 @@
+<!doctype html>
+<html lang="zh-CN" data-theme="dark">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover,maximum-scale=1,user-scalable=no">
+<meta name="theme-color" content="#0a0e0c">
+<meta name="description" content="完全离线的户外生存工具：定位、罗盘、返程导航、生存知识库与求救信号。">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-title" content="荒野手册">
+<title>荒野手册 · FieldKit</title>
+
+<link rel="icon" href="icon.svg" type="image/svg+xml">
+<link rel="apple-touch-icon" href="icon.svg">
+<style>
+/* 荒野手册 FieldKit — 户外生存工具
+   设计目标：单手可操作、阳光下可读、夜间不刺眼、断网可用 */
+
+:root{
+  --bg:#0a0e0c;
+  --panel:#131a16;
+  --panel2:#182019;
+  --line:#243029;
+  --text:#e9f0ea;
+  --muted:#93a69b;
+  --accent:#4fd1a5;
+  --accent-dim:#1e5c48;
+  --warn:#ffb24a;
+  --danger:#ff6b57;
+  --radius:16px;
+  --tab-h:64px;
+}
+[data-theme="light"]{
+  --bg:#f4f3ec;
+  --panel:#ffffff;
+  --panel2:#efeee6;
+  --line:#dcd8ca;
+  --text:#131a16;
+  --muted:#5b6b62;
+  --accent:#0d6e5f;
+  --accent-dim:#b8ddd2;
+  --warn:#a35a06;
+  --danger:#bd3219;
+}
+
+*{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
+html,body{height:100%}
+body{
+  margin:0;
+  background:var(--bg);
+  color:var(--text);
+  font-family:-apple-system,BlinkMacSystemFont,"PingFang SC","Microsoft YaHei",system-ui,sans-serif;
+  font-size:16px;
+  line-height:1.55;
+  display:flex;
+  flex-direction:column;
+  overflow:hidden;
+  overscroll-behavior:none;
+}
+.mono{font-family:ui-monospace,"SF Mono",Menlo,Consolas,monospace;font-variant-numeric:tabular-nums}
+
+/* ---------- 顶栏 ---------- */
+.topbar{
+  flex:0 0 auto;
+  display:flex;align-items:center;gap:10px;
+  padding:calc(env(safe-area-inset-top) + 10px) 16px 10px;
+  border-bottom:1px solid var(--line);
+  background:var(--bg);
+}
+.brand{display:flex;align-items:baseline;gap:8px;margin-right:auto}
+.brand b{font-size:16px;letter-spacing:.06em}
+.brand span{font-size:11px;color:var(--muted);letter-spacing:.14em;text-transform:uppercase}
+.stats{display:flex;gap:6px;align-items:center}
+.dot{
+  display:inline-flex;align-items:center;gap:5px;
+  font-size:11px;color:var(--muted);
+  padding:4px 8px;border:1px solid var(--line);border-radius:999px;
+  white-space:nowrap;
+}
+.dot i{width:6px;height:6px;border-radius:50%;background:var(--muted);display:inline-block}
+.dot.on i{background:var(--accent);box-shadow:0 0 8px var(--accent)}
+.dot.off i{background:var(--danger)}
+.iconbtn{
+  width:36px;height:36px;flex:0 0 auto;
+  display:grid;place-items:center;
+  background:var(--panel);border:1px solid var(--line);border-radius:10px;
+  color:var(--text);font-size:15px;cursor:pointer;
+}
+.iconbtn:active{transform:scale(.94)}
+
+/* ---------- 主体 ---------- */
+main{
+  flex:1 1 auto;overflow-y:auto;overflow-x:hidden;
+  padding:14px 14px calc(var(--tab-h) + env(safe-area-inset-bottom) + 18px);
+  scroll-behavior:smooth;
+  -webkit-overflow-scrolling:touch;
+}
+.page{display:none;animation:in .22s ease}
+.page.active{display:block}
+@keyframes in{from{opacity:0;transform:translateY(6px)}to{opacity:1;transform:none}}
+
+/* ---------- 卡片 ---------- */
+.card{
+  background:var(--panel);
+  border:1px solid var(--line);
+  border-radius:var(--radius);
+  padding:14px;
+  margin-bottom:12px;
+}
+.card-head{
+  display:flex;align-items:center;justify-content:space-between;
+  gap:8px;margin-bottom:10px;
+  font-size:12px;letter-spacing:.1em;color:var(--muted);text-transform:uppercase;
+}
+.card.warn{border-color:color-mix(in srgb,var(--warn) 45%,var(--line))}
+.card.sos{border-color:color-mix(in srgb,var(--danger) 55%,var(--line))}
+
+.chip{
+  font-size:11px;letter-spacing:0;
+  padding:2px 8px;border-radius:999px;
+  border:1px solid var(--line);color:var(--muted);
+  text-transform:none;
+}
+.chip.ok{color:var(--accent);border-color:var(--accent-dim);background:color-mix(in srgb,var(--accent) 12%,transparent)}
+.chip.bad{color:var(--danger);border-color:color-mix(in srgb,var(--danger) 40%,var(--line))}
+
+/* ---------- 现在页 ---------- */
+.hero{text-align:center;padding:8px 0 16px}
+.clock{font-size:54px;line-height:1;font-weight:600;letter-spacing:-.02em}
+.date{color:var(--muted);font-size:13px;margin-top:8px;letter-spacing:.04em}
+.phase{margin-top:10px;font-size:13px;color:var(--accent)}
+
+.coords{
+  font-size:19px;letter-spacing:.02em;margin-bottom:12px;
+  font-family:ui-monospace,"SF Mono",Menlo,Consolas,monospace;
+  font-variant-numeric:tabular-nums;
+  word-break:break-all;
+}
+.row3{display:grid;grid-template-columns:repeat(3,1fr);gap:8px;margin:12px 0}
+.row3>div{text-align:center;background:var(--panel2);border-radius:10px;padding:8px 4px}
+.row3 b{display:block;font-size:18px;font-weight:600;font-variant-numeric:tabular-nums}
+.row3 small{font-size:10px;color:var(--muted);letter-spacing:.06em}
+
+.btn{
+  width:100%;padding:13px 16px;border-radius:12px;border:1px solid transparent;
+  background:var(--accent);color:#04120d;
+  font-size:15px;font-weight:600;font-family:inherit;
+  cursor:pointer;
+}
+.btn:active{transform:scale(.985)}
+.btn.ghost{background:transparent;color:var(--text);border-color:var(--line)}
+.btn.danger{background:var(--danger);color:#fff}
+.btnrow{display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-top:10px}
+.btnrow .btn{width:100%}
+
+.daybar{height:8px;border-radius:99px;background:var(--panel2);overflow:hidden;margin:12px 0 10px;position:relative}
+.daybar i{display:block;height:100%;background:linear-gradient(90deg,var(--warn),var(--accent));width:0;transition:width .6s ease}
+.sunline{display:flex;justify-content:space-between;font-size:13px;color:var(--muted)}
+.sunline b{color:var(--text);font-size:17px;display:block;font-variant-numeric:tabular-nums}
+
+.steps{margin:0;padding-left:20px;color:var(--muted);font-size:14px}
+.steps li{margin:6px 0}
+.steps b{color:var(--text)}
+
+.hint{font-size:13px;color:var(--muted);margin:8px 0 0}
+.hint b{color:var(--text)}
+
+/* ---------- 罗盘 ---------- */
+.compass-wrap{
+  position:relative;width:min(88vw,340px);height:min(88vw,340px);
+  margin:6px auto 4px;
+}
+.compass-ring{
+  position:absolute;inset:0;border-radius:50%;
+  border:1px solid var(--line);
+  background:radial-gradient(circle at 50% 42%,var(--panel2),var(--bg) 72%);
+  box-shadow:inset 0 0 40px rgba(0,0,0,.35);
+}
+.compass-svg{position:absolute;inset:0;width:100%;height:100%;transition:transform .08s linear}
+.needle{
+  position:absolute;left:50%;top:50%;
+  width:0;height:0;transform-origin:50% 100%;
+  transition:transform .12s linear;
+}
+.needle::after{
+  content:"";position:absolute;left:-9px;bottom:0;
+  border-left:9px solid transparent;border-right:9px solid transparent;
+  border-bottom:0;
+}
+.hub{
+  position:absolute;left:50%;top:50%;width:10px;height:10px;margin:-5px 0 0 -5px;
+  border-radius:50%;background:var(--accent);box-shadow:0 0 14px var(--accent);
+}
+.heading-read{
+  text-align:center;margin:10px 0 4px;
+}
+.heading-read b{font-size:44px;font-weight:600;font-variant-numeric:tabular-nums}
+.heading-read span{font-size:18px;color:var(--muted);margin-left:6px}
+.heading-read small{display:block;color:var(--muted);font-size:12px;letter-spacing:.16em;margin-top:4px}
+
+/* ---------- 现在/返回大数字 ---------- */
+.big-dist{text-align:center;padding:6px 0 2px}
+.big-dist b{font-size:52px;font-weight:600;font-variant-numeric:tabular-nums;line-height:1}
+.big-dist small{font-size:14px;color:var(--muted);margin-left:6px}
+.arrowbox{
+  width:170px;height:170px;margin:10px auto 4px;position:relative;
+  border-radius:50%;border:1px dashed var(--line);
+  display:grid;place-items:center;
+}
+.arrowbox svg{width:110px;height:110px;transition:transform .12s linear}
+.backgrid{display:grid;grid-template-columns:repeat(3,1fr);gap:8px;margin-top:8px}
+.backgrid>div{text-align:center;background:var(--panel2);border-radius:10px;padding:8px 4px}
+.backgrid b{display:block;font-variant-numeric:tabular-nums;font-size:16px}
+.backgrid small{font-size:10px;color:var(--muted)}
+
+/* ---------- 离线示意图 ---------- */
+.mapbox{
+  position:relative;height:252px;border-radius:12px;overflow:hidden;
+  border:1px solid var(--line);background:#070b09;
+  touch-action:none;
+}
+#mapCanvas{display:block;width:100%;height:100%;cursor:grab}
+#mapCanvas:active{cursor:grabbing}
+.mapctl{position:absolute;right:8px;top:8px;display:flex;flex-direction:column;gap:6px}
+.mapbtn{
+  width:34px;height:34px;border-radius:9px;border:1px solid var(--line);
+  background:color-mix(in srgb,var(--panel) 84%,transparent);
+  color:var(--text);font-size:17px;line-height:1;font-family:inherit;cursor:pointer;
+  backdrop-filter:blur(6px);-webkit-backdrop-filter:blur(6px);
+  display:grid;place-items:center;
+}
+.mapbtn.on{color:var(--accent);border-color:var(--accent-dim)}
+.mapbtn:active{transform:scale(.94)}
+
+/* ---------- 知识库 ---------- */
+.searchbar{position:sticky;top:0;z-index:5;padding:2px 0 10px;background:linear-gradient(var(--bg) 70%,transparent)}
+.searchbar input{
+  width:100%;padding:12px 14px;border-radius:12px;
+  border:1px solid var(--line);background:var(--panel);color:var(--text);
+  font-size:15px;font-family:inherit;
+}
+.searchbar input::placeholder{color:var(--muted)}
+.chips{display:flex;gap:7px;overflow-x:auto;padding:2px 0 12px;scrollbar-width:none}
+.chips::-webkit-scrollbar{display:none}
+.chip-btn{
+  flex:0 0 auto;padding:7px 13px;border-radius:999px;border:1px solid var(--line);
+  background:var(--panel);color:var(--muted);font-size:13px;font-family:inherit;cursor:pointer;
+}
+.chip-btn.on{background:var(--accent);color:#04120d;border-color:var(--accent);font-weight:600}
+
+.entry{
+  border:1px solid var(--line);border-radius:12px;background:var(--panel);
+  margin-bottom:8px;overflow:hidden;
+}
+.entry>summary{
+  list-style:none;cursor:pointer;padding:13px 14px;
+  display:flex;align-items:center;gap:10px;font-size:15px;
+}
+.entry>summary::-webkit-details-marker{display:none}
+.entry .etitle{flex:1 1 auto;min-width:0}
+.entry>summary::after{content:"+";margin-left:4px;color:var(--muted);font-size:18px;line-height:1;flex:0 0 auto}
+.entry[open]>summary::after{content:"–"}
+.entry[open]>summary{color:var(--accent)}
+.entry .body{padding:0 14px 14px;font-size:14.5px;color:var(--text)}
+.entry .body p{margin:0 0 9px}
+.entry .body ul{margin:0 0 9px;padding-left:18px}
+.entry .body li{margin:5px 0;color:var(--text)}
+.entry .body b{color:var(--accent)}
+.entry .body .kv{color:var(--muted)}
+.tag{font-size:10px;color:var(--muted);border:1px solid var(--line);border-radius:6px;padding:1px 6px;white-space:nowrap;flex:0 0 auto}
+.empty{text-align:center;color:var(--muted);font-size:14px;padding:32px 0}
+
+/* ---------- 工具页 ---------- */
+.sosbtn{
+  width:100%;padding:24px;border-radius:14px;
+  border:1px solid color-mix(in srgb,var(--danger) 60%,transparent);
+  background:color-mix(in srgb,var(--danger) 14%,var(--panel));
+  color:var(--danger);font-size:22px;font-weight:700;letter-spacing:.24em;
+  font-family:inherit;cursor:pointer;
+}
+.sosbtn:active{transform:scale(.98)}
+.sosbtn.on{background:var(--danger);color:#fff}
+
+.field{display:flex;align-items:center;justify-content:space-between;gap:10px;padding:9px 0;border-bottom:1px solid var(--line)}
+.field:last-child{border-bottom:0}
+.field label{font-size:14px;color:var(--muted)}
+.field input,.field select{
+  width:110px;padding:8px 10px;border-radius:9px;
+  border:1px solid var(--line);background:var(--panel2);color:var(--text);
+  font-size:15px;font-family:ui-monospace,Consolas,monospace;text-align:right;
+}
+
+/* 开关行 */
+.switch{cursor:pointer;padding:11px 0}
+.switch>span{font-size:14.5px;color:var(--text)}
+.switch input{
+  -webkit-appearance:none;appearance:none;
+  width:46px;height:27px;padding:0;border-radius:99px;
+  border:1px solid var(--line);background:var(--panel2);
+  position:relative;flex:0 0 auto;text-align:left;
+  transition:background .18s ease,border-color .18s ease;
+}
+.switch input::after{
+  content:"";position:absolute;top:2px;left:2px;width:21px;height:21px;border-radius:50%;
+  background:var(--muted);transition:transform .18s ease,background .18s ease;
+}
+.switch input:checked{background:color-mix(in srgb,var(--accent) 26%,var(--panel2));border-color:var(--accent-dim)}
+.switch input:checked::after{transform:translateX(19px);background:var(--accent)}
+.out{
+  margin-top:12px;padding:12px;border-radius:11px;background:var(--panel2);
+  font-size:14px;line-height:1.6;
+}
+.out b{color:var(--accent);font-size:19px;font-variant-numeric:tabular-nums}
+
+.check{display:flex;align-items:flex-start;gap:10px;padding:9px 0;border-bottom:1px solid var(--line);cursor:pointer}
+.check:last-child{border-bottom:0}
+.check input{width:20px;height:20px;margin:1px 0 0;accent-color:var(--accent);flex:0 0 auto}
+.check span{font-size:14.5px}
+.check input:checked + span{color:var(--muted);text-decoration:line-through}
+
+.morse-tbl{display:grid;grid-template-columns:repeat(auto-fill,minmax(72px,1fr));gap:6px;margin-top:4px}
+.morse-tbl div{
+  background:var(--panel2);border-radius:8px;padding:6px 8px;
+  display:flex;justify-content:space-between;font-size:13px;
+}
+.morse-tbl div span{color:var(--muted);font-family:ui-monospace,Consolas,monospace}
+
+/* ---------- 底部导航 ---------- */
+.tabbar{
+  position:fixed;left:0;right:0;bottom:0;z-index:20;
+  height:calc(var(--tab-h) + env(safe-area-inset-bottom));
+  padding-bottom:env(safe-area-inset-bottom);
+  display:grid;grid-template-columns:repeat(5,1fr);
+  background:var(--bg);
+  border-top:1px solid var(--line);
+}
+.tab{
+  display:flex;flex-direction:column;align-items:center;justify-content:center;gap:3px;
+  background:none;border:0;color:var(--muted);font-family:inherit;
+  font-size:10.5px;letter-spacing:.04em;cursor:pointer;
+}
+.tab svg{width:21px;height:21px;stroke:currentColor;fill:none;stroke-width:1.7;stroke-linecap:round;stroke-linejoin:round}
+.tab.on{color:var(--accent)}
+.tab.on svg{filter:drop-shadow(0 0 6px color-mix(in srgb,var(--accent) 55%,transparent))}
+
+/* ---------- 闪灯层 / toast ---------- */
+.flash-layer{
+  position:fixed;inset:0;z-index:100;background:#fff;
+  display:none;
+}
+.flash-layer.on{display:block}
+.flash-layer .exit{
+  position:absolute;left:50%;bottom:calc(28px + env(safe-area-inset-bottom));
+  transform:translateX(-50%);
+  padding:12px 26px;border-radius:99px;border:0;
+  background:rgba(0,0,0,.55);color:#fff;font-size:15px;font-family:inherit;
+}
+#toast{
+  position:fixed;left:50%;bottom:calc(var(--tab-h) + env(safe-area-inset-bottom) + 16px);
+  transform:translate(-50%,12px);z-index:120;
+  padding:10px 18px;border-radius:99px;
+  background:color-mix(in srgb,var(--text) 92%,transparent);color:var(--bg);
+  font-size:13.5px;opacity:0;pointer-events:none;transition:all .25s ease;
+  max-width:82vw;text-align:center;
+}
+#toast.on{opacity:1;transform:translate(-50%,0)}
+
+@media (min-width:720px){
+  main{max-width:640px;margin:0 auto;width:100%}
+  .compass-wrap{width:340px;height:340px}
+}
+@media (prefers-reduced-motion:reduce){
+  *{animation:none!important;transition:none!important}
+}
+
+</style>
+</head>
+<body>
+
+<header class="topbar">
+  <div class="brand">
+    <b>荒野手册</b>
+    <span>FieldKit</span>
+  </div>
+  <div class="stats">
+    <span class="dot" id="gpsDot"><i></i>GPS</span>
+    <span class="dot" id="netDot"><i></i>离线</span>
+  </div>
+  <button class="iconbtn" id="btnTheme" title="切换日间/夜间模式" aria-label="切换主题">◐</button>
+</header>
+
+<main id="main">
+
+  <!-- ============ 现在 ============ -->
+  <section class="page active" id="page-now">
+    <div class="hero">
+      <div class="clock mono" id="clock">--:--</div>
+      <div class="date" id="dateLine">正在读取时间</div>
+      <div class="phase" id="dayPhase"></div>
+    </div>
+
+    <div class="card">
+      <div class="card-head"><span>位置</span><span class="chip" id="locChip">未定位</span></div>
+      <div class="coords" id="coords">—— ——</div>
+      <div class="row3">
+        <div><b class="mono" id="altVal">—</b><small>海拔 m</small></div>
+        <div><b class="mono" id="accVal">—</b><small>精度 m</small></div>
+        <div><b class="mono" id="spdVal">—</b><small>速度 km/h</small></div>
+      </div>
+      <button class="btn ghost" id="btnLocate">开始定位</button>
+    </div>
+
+    <div class="card">
+      <div class="card-head"><span>日照</span><span class="chip" id="sunChip">需定位</span></div>
+      <div class="sunline">
+        <div>日出<b class="mono" id="sunriseVal">—</b></div>
+        <div style="text-align:right">日落<b class="mono" id="sunsetVal">—</b></div>
+      </div>
+      <div class="daybar"><i id="dayFill"></i></div>
+      <div class="hint" id="dayLeft">开始定位后计算剩余日照</div>
+    </div>
+
+    <div class="card">
+      <div class="card-head"><span>气压与天气</span><span class="chip" id="wxChip">检测中</span></div>
+      <div id="wxBody" class="hint">正在检测设备传感器…</div>
+    </div>
+
+    <div class="card">
+      <div class="card-head"><span>快速行动</span></div>
+      <div class="btnrow">
+        <button class="btn ghost" id="btnQuickStart">设为起点</button>
+        <button class="btn danger" id="btnQuickSos">SOS 求救</button>
+      </div>
+    </div>
+
+    <div class="card warn">
+      <div class="card-head"><span>如果此刻迷路</span></div>
+      <ol class="steps">
+        <li><b>停下</b>。不要再「往前走走看」。</li>
+        <li>回忆最后一次确定位置的时间、方向、走了多久。</li>
+        <li>看天色，判断还能走多久。</li>
+        <li>定计划：原地扎营发信号，还是沿地形下撤。</li>
+      </ol>
+      <p class="hint">恐慌会让人绕圈。停下来的人更容易被找到。</p>
+    </div>
+  </section>
+
+  <!-- ============ 罗盘 ============ -->
+  <section class="page" id="page-compass">
+    <div class="compass-wrap">
+      <div class="compass-ring"></div>
+      <svg class="compass-svg" id="compassSvg" viewBox="0 0 200 200" aria-label="罗盘刻度"></svg>
+      <div class="needle" id="needle" style="transform:translate(-50%,-100%) rotate(0deg)">
+        <svg width="18" height="76" viewBox="0 0 18 76" style="position:absolute;left:-9px;bottom:0">
+          <path d="M9 0 L18 76 L9 64 L0 76 Z" fill="var(--accent)"/>
+        </svg>
+      </div>
+      <div class="hub"></div>
+    </div>
+
+    <div class="heading-read">
+      <b class="mono" id="headingDeg">—</b><span>°</span>
+      <small id="headingDir">等待传感器</small>
+    </div>
+
+    <div class="card">
+      <div class="card-head"><span>目标方位</span><span class="chip" id="lockChip">未锁定</span></div>
+      <div class="hint" id="lockInfo">把手机平放，朝向你想记住的方向，然后点下面的按钮。</div>
+      <div class="btnrow">
+        <button class="btn ghost" id="btnLock">锁定此方位</button>
+        <button class="btn ghost" id="btnToStart">指向起点</button>
+      </div>
+      <div class="out" id="lockOut" hidden></div>
+    </div>
+
+    <div class="card">
+      <div class="card-head"><span>校准提示</span></div>
+      <p class="hint">读数跳动或明显偏北时：手持手机在空中画「8」字 3–5 次。<br>远离磁铁、金属栏杆、车内音响和充电宝，这些会让罗盘偏十几度甚至几十度。</p>
+      <p class="hint"><b>网页罗盘精度低于专业指北针</b>，只作参考和趋势判断。</p>
+    </div>
+  </section>
+
+  <!-- ============ 返回 ============ -->
+  <section class="page" id="page-back">
+    <div class="card">
+      <div class="card-head"><span>返程导航</span><span class="chip" id="backChip">未设起点</span></div>
+      <div class="big-dist"><b class="mono" id="backDist">—</b><small>米回到起点</small></div>
+      <div class="arrowbox">
+        <svg id="backArrow" viewBox="0 0 100 100" aria-label="回到起点方向">
+          <circle cx="50" cy="50" r="46" fill="none" stroke="var(--line)" stroke-dasharray="2 5"/>
+          <path d="M50 10 L63 48 L50 41 L37 48 Z" fill="var(--accent)"/>
+        </svg>
+      </div>
+      <div class="hint" id="backHint">在出发地按下「设此处为起点」，迷路时这里会告诉你往回走的方向。</div>
+      <div class="btnrow">
+        <button class="btn" id="btnSetStart">设此处为起点</button>
+        <button class="btn ghost" id="btnClearTrack">清空轨迹</button>
+      </div>
+    </div>
+
+    <div class="card">
+      <div class="card-head"><span>位置示意</span><span class="chip" id="mapChip">本机绘制</span></div>
+      <div class="mapbox">
+        <canvas id="mapCanvas"></canvas>
+        <div class="mapctl">
+          <button class="mapbtn" id="mapFit" aria-label="全览轨迹">⤢</button>
+          <button class="mapbtn" id="mapIn" aria-label="放大">＋</button>
+          <button class="mapbtn" id="mapOut" aria-label="缩小">－</button>
+          <button class="mapbtn on" id="mapFollow" aria-label="回到当前位置">◎</button>
+        </div>
+      </div>
+      <div class="btnrow">
+        <button class="btn ghost" id="btnOpenMap">在手机地图打开</button>
+        <button class="btn ghost" id="btnCopyPos">复制坐标</button>
+      </div>
+      <p class="hint">这张图由本机坐标和轨迹直接画，不下载地图瓦片、不联网，没信号也能看清走了多远、偏了多少。<br>右上角 <b>⤢</b> 看全程，<b>◎</b> 回到自己。<br>要看街道就点「在手机地图打开」，坐标会自动换算成高德的 GCJ-02，不会偏五百米。</p>
+    </div>
+
+    <div class="card">
+      <div class="card-head"><span>本段行程</span><span class="chip" id="trackChip">未记录</span></div>
+      <div class="backgrid">
+        <div><b class="mono" id="trackDist">0</b><small>距离 km</small></div>
+        <div><b class="mono" id="trackAlt">—</b><small>最高海拔 m</small></div>
+        <div><b class="mono" id="trackPts">0</b><small>轨迹点</small></div>
+      </div>
+      <button class="btn" id="btnTrack" style="margin-top:12px">开始后台记录（锁屏也记）</button>
+      <button class="btn ghost" id="btnExport" style="margin-top:8px">导出 GPX 轨迹文件</button>
+      <p class="hint" id="trackNote">不点开始，锁屏后网页会停，轨迹就是断的</p>
+    </div>
+
+    <div class="card">
+      <div class="card-head"><span>原路返回的三个提醒</span></div>
+      <ul class="steps">
+        <li>回程不要抄近路，绕开陡坡和密林。</li>
+        <li>每走 10 分钟回头看一眼，记住回头时的地形长什么样。</li>
+        <li>天黑前 1 小时还没到，就地扎营比摸黑赶路安全。</li>
+      </ul>
+    </div>
+  </section>
+
+  <!-- ============ 知识 ============ -->
+  <section class="page" id="page-guide">
+    <div class="searchbar">
+      <input id="q" type="search" placeholder="搜索：净水 · 失温 · 北极星 · 绳结" autocomplete="off">
+    </div>
+    <div class="chips" id="catChips"></div>
+    <div id="guideList"></div>
+    <p class="hint" style="text-align:center;padding:16px 8px 0">
+      内容为通用生存常识，仅作科普与应急参考。<br>真实险情请优先联系当地救援（国内 110 / 119 / 120）。
+    </p>
+  </section>
+
+  <!-- ============ 工具 ============ -->
+  <section class="page" id="page-tools">
+    <div class="card sos">
+      <div class="card-head"><span>求救信号</span><span class="chip">摩斯 SOS</span></div>
+      <button class="sosbtn" id="btnSos">S O S</button>
+      <p class="hint">屏幕白色频闪 + 蜂鸣 + 震动，按 <b>三短三长三短</b> 循环。举向搜救方向，或对着天空反射。</p>
+    </div>
+
+    <div class="card">
+      <div class="card-head"><span>照明</span><span class="chip" id="ledChip">检测中</span></div>
+      <button class="btn" id="btnLed">打开相机闪光灯</button>
+      <div class="btnrow">
+        <button class="btn ghost" id="btnTorch">常亮白屏</button>
+        <button class="btn ghost" id="btnStrobe">爆闪模式</button>
+      </div>
+      <p class="hint">闪光灯是真的 LED，亮度远高于屏幕，但长时间开会烫手、耗电明显。<br>屏幕亮度调到最高时，白屏也能顶一阵。</p>
+    </div>
+
+    <div class="card">
+      <div class="card-head"><span>屏幕与锁屏</span><span class="chip" id="bgChip">未开启</span></div>
+      <label class="field switch">
+        <span>屏幕常亮</span>
+        <input type="checkbox" id="swScreen">
+      </label>
+      <label class="field switch">
+        <span>锁屏显示坐标</span>
+        <input type="checkbox" id="swLock">
+      </label>
+      <p class="hint">「锁屏显示坐标」会拉起一条常驻通知，把实时坐标放在锁屏和通知栏上——它同时也是后台记录轨迹的前提。<br>如果锁屏后坐标不更新：到系统设置把本应用的位置权限改成「始终允许」，并关闭它的电池优化。</p>
+    </div>
+
+    <div class="card">
+      <div class="card-head"><span>求生计算器</span></div>
+      <div class="field">
+        <label for="inWeight">体重 kg</label>
+        <input id="inWeight" type="number" inputmode="decimal" value="55" min="20" max="160">
+      </div>
+      <div class="field">
+        <label for="inAct">活动强度</label>
+        <select id="inAct">
+          <option value="1">静坐/休息</option>
+          <option value="1.5">轻装徒步</option>
+          <option value="2" selected>重装/高温</option>
+        </select>
+      </div>
+      <div class="out">每日饮水需求约 <b id="outWater">—</b> 升</div>
+
+      <div class="field" style="margin-top:14px">
+        <label for="inDist">距离 km</label>
+        <input id="inDist" type="number" inputmode="decimal" value="5" min="0" step="0.5">
+      </div>
+      <div class="field">
+        <label for="inClimb">累计爬升 m</label>
+        <input id="inClimb" type="number" inputmode="decimal" value="300" min="0" step="50">
+      </div>
+      <div class="out">预计耗时 <b id="outTime">—</b> 小时<span id="outTimeNote"></span></div>
+    </div>
+
+    <div class="card">
+      <div class="card-head"><span>出发前清单</span><span class="chip" id="checkCount">0 / 12</span></div>
+      <div id="checkList"></div>
+      <button class="btn ghost" id="btnResetCheck" style="margin-top:12px">重置清单</button>
+    </div>
+
+    <div class="card">
+      <div class="card-head"><span>摩斯电码</span><span class="chip" id="morseHint">点按字母听</span></div>
+      <div class="morse-tbl" id="morseTbl"></div>
+    </div>
+  </section>
+
+</main>
+
+<nav class="tabbar" id="tabbar">
+  <button class="tab on" data-target="now">
+    <svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="8"/><path d="M12 8v4l3 2"/></svg>
+    <span>现在</span>
+  </button>
+  <button class="tab" data-target="compass">
+    <svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M15.5 8.5l-2 5-5 2 2-5z"/></svg>
+    <span>罗盘</span>
+  </button>
+  <button class="tab" data-target="back">
+    <svg viewBox="0 0 24 24"><path d="M4 12h11"/><path d="M9 7l-5 5 5 5"/><path d="M20 6v6a3 3 0 0 1-3 3h-2"/></svg>
+    <span>返回</span>
+  </button>
+  <button class="tab" data-target="guide">
+    <svg viewBox="0 0 24 24"><path d="M5 4h9a3 3 0 0 1 3 3v13H8a3 3 0 0 1-3-3z"/><path d="M17 7h2v13h-2"/><path d="M8 8h6M8 12h6"/></svg>
+    <span>知识</span>
+  </button>
+  <button class="tab" data-target="tools">
+    <svg viewBox="0 0 24 24"><path d="M14.5 4.5a4 4 0 0 0 5 5L21 8v10a3 3 0 0 1-3 3H6a3 3 0 0 1-3-3V6a3 3 0 0 1 3-3h8z"/><path d="M8 12h5M8 16h8"/></svg>
+    <span>工具</span>
+  </button>
+</nav>
+
+<div class="flash-layer" id="flashLayer">
+  <button class="exit" id="flashExit">停止</button>
+</div>
+
+<div id="toast"></div>
+
+<script>
+/* 荒野手册 FieldKit — 离线知识库数据
+   内容为通用野外生存常识整理，仅作科普与应急参考。
+   不构成医疗、法律或军事建议；真实险情请优先联系专业救援。 */
+
+window.CATS = [
+  { id: "all",    name: "全部" },
+  { id: "plan",   name: "行前与心态" },
+  { id: "water",  name: "找水 · 净水" },
+  { id: "fire",   name: "生火" },
+  { id: "shelter",name: "庇护所" },
+  { id: "signal", name: "求救信号" },
+  { id: "firstaid", name: "急救" },
+  { id: "nav",    name: "辨方向" },
+  { id: "food",   name: "食物" },
+  { id: "weather",name: "看天" },
+  { id: "knots",  name: "绳结" }
+];
+
+window.GUIDE = [
+  /* ---------- 行前与心态 ---------- */
+  {
+    cat: "plan", title: "333 法则：先救哪一样", tags: ["优先级", "顺序"],
+    body: `<p>身体能撑多久，决定了你该先干什么：</p>
+      <ul>
+        <li><b>3 分钟</b>没有空气 / 大出血不止</li>
+        <li><b>3 小时</b>暴露在极端寒冷或酷热中</li>
+        <li><b>3 天</b>没有水</li>
+        <li><b>3 周</b>没有食物</li>
+      </ul>
+      <p>所以处境恶化时的处理顺序是：<b>庇护 &gt; 水 &gt; 火 &gt; 求救信号 &gt; 食物</b>。绝大多数人会把顺序搞反，先去找吃的，结果在夜里失温。</p>`
+  },
+  {
+    cat: "plan", title: "出发前必做的一件事：告诉别人", tags: ["报备", "安全"],
+    body: `<p>比任何装备都有效的安全措施：<b>把行程告诉一个不会跟你一起失联的人</b>。</p>
+      <ul>
+        <li>去哪、走哪条线、几点回、几个人</li>
+        <li>约定「超时多久没消息就报警」</li>
+        <li>进山前发最后一条带坐标的消息，出山后报平安</li>
+      </ul>
+      <p>搜救队最怕的不是找不到人，而是不知道从哪儿开始找。</p>`
+  },
+  {
+    cat: "plan", title: "迷路时：STOP 四步", tags: ["迷路", "冷静"],
+    body: `<p>发现迷路的头十分钟，最容易做出致命决定。</p>
+      <ul>
+        <li><b>S — Stop</b>：立刻停下，不要再「再往前走走看」</li>
+        <li><b>T — Think</b>：最后一次确定位置是什么时候？走了多久、朝哪个方向？</li>
+        <li><b>O — Observe</b>：看地形、找路标、听水声车声、看天色</li>
+        <li><b>P — Plan</b>：定一个方案，并且告诉自己「如果 1 小时没结果就原地扎营发信号」</li>
+      </ul>
+      <p>恐慌会让人绕圈走。原地不动、生火、发信号，获救概率远高于乱走。</p>`
+  },
+  {
+    cat: "plan", title: "手机怎么省电到最后一刻", tags: ["电量", "手机"],
+    body: `<ul>
+        <li>开飞行模式（信号搜索是最大耗电项），只在需要时开定位</li>
+        <li>屏幕亮度调到最低，自动锁屏 30 秒</li>
+        <li>关掉蓝牙、Wi-Fi 扫描、后台刷新</li>
+        <li>提前下载离线地图（本应用的知识库不耗流量）</li>
+        <li>把电量留给：一次定位 + 一次求救 + 照明，而不是刷手机</li>
+      </ul>
+      <p>低温会让电池瞬间掉电：把手机贴身放内袋，别放外兜。</p>`
+  },
+
+  /* ---------- 水 ---------- */
+  {
+    cat: "water", title: "人一天到底要喝多少", tags: ["饮水", "用量"],
+    body: `<ul>
+        <li>静坐、气温温和：约 <b>2–3 升 / 天</b></li>
+        <li>负重徒步、出汗：约 <b>4–6 升 / 天</b></li>
+        <li>粗略估算：体重（kg）× 35 毫升 = 基础量；高温或高强度再乘 1.5–2</li>
+      </ul>
+      <p>判断缺水的实用指标：<b>尿液颜色</b>。浅黄正常，深黄就该补水，茶色说明已经严重缺水。</p>`
+  },
+  {
+    cat: "water", title: "找水：优先级从高到低", tags: ["水源", "野外"],
+    body: `<ul>
+        <li><b>流动的水</b>：溪流上游、泉水出口</li>
+        <li><b>雨水 / 露水</b>：用布、塑料布、大叶子收集，最干净</li>
+        <li><b>植物蒸腾</b>：塑料袋套住带叶枝条，晒一天能接一点</li>
+        <li><b>静水</b>：池塘、水洼，必须处理后才能喝</li>
+      </ul>
+      <p><b>不要喝</b>：海水（越喝越脱水）、尿液（浓缩废物）、不明死水、附近有动物尸体或藻华的水。</p>
+      <p>找水的信号：动物足迹汇合处、成排的柳树/芦苇、谷底绿色植被带、清晨低处的雾。</p>`
+  },
+  {
+    cat: "water", title: "煮沸：最可靠的净水法", tags: ["净水", "煮沸"],
+    body: `<p>只要能把水烧开，病原体基本全灭，这是最不依赖装备的方法。</p>
+      <ul>
+        <li>滚沸 <b>1 分钟</b>即可；海拔每升高 300 米，沸点下降约 1 ℃，高海拔建议滚沸 3 分钟</li>
+        <li>浑浊的水先用布过滤再烧（去泥沙，不是为了杀菌）</li>
+        <li>烧过的水放凉时盖上，别让灰尘落回去</li>
+      </ul>
+      <p>没有锅？用金属容器、易拉罐，或烧热的石头投入装水的容器里（石头必须干燥、非河床石，否则会爆裂）。</p>`
+  },
+  {
+    cat: "water", title: "过滤 ≠ 消毒，别搞混", tags: ["净水", "误区"],
+    body: `<ul>
+        <li><b>布、沙、活性炭、滤水器</b>：去掉泥沙、异味、部分化学物，<b>不能杀病毒和细菌</b></li>
+        <li><b>煮沸、紫外、含氯片</b>：杀微生物，<b>不能去重金属和化学污染</b></li>
+      </ul>
+      <p>所以正确顺序是：<b>先滤（去浊）→ 再消毒（杀菌）</b>。水越清，消毒剂越有效。</p>
+      <p>含氯片：按说明投放，浑浊或低温水要加倍等待时间（常见 30 分钟起，冷水可到 4 小时）。</p>`
+  },
+  {
+    cat: "water", title: "太阳能消毒 SODIS：只要瓶子和太阳", tags: ["净水", "应急"],
+    body: `<p>透明 PET 塑料瓶装满较清的水，拧紧，平放在阳光下：</p>
+      <ul>
+        <li>晴天 <b>6 小时</b>；阴天要 2 天</li>
+        <li>瓶子要透明、无划痕，装到 3/4 以上，尽量让阳光穿透</li>
+        <li>水深不超过瓶子厚度的效率最好，别用大桶</li>
+      </ul>
+      <p>缺点是慢、受天气影响，且只对微生物有效。作为备用手段很值。</p>`
+  },
+
+  /* ---------- 火 ---------- */
+  {
+    cat: "fire", title: "火的三个层次：火绒、引火材、燃料", tags: ["生火", "基础"],
+    body: `<p>生火失败九成是因为「直接点大木头」。</p>
+      <ul>
+        <li><b>火绒 tinder</b>：一点就着。干草、桦树皮、松针、棉絮、炭布、揉碎的干树皮</li>
+        <li><b>引火材 kindling</b>：铅笔粗细的干枝，一把一把地加</li>
+        <li><b>燃料 fuel</b>：手腕粗以上的干柴，最后才放</li>
+      </ul>
+      <p>关键动作：<b>先搭好金字塔形的柴堆再点火</b>，而不是点着了再找柴。</p>`
+  },
+  {
+    cat: "fire", title: "三种取火方式，按可靠性排序", tags: ["生火", "打火石"],
+    body: `<ul>
+        <li><b>打火机 / 防风火柴</b>：最可靠，随身带两个，一个放内袋防潮</li>
+        <li><b>镁棒打火石</b>：湿了也能用，刮镁屑再打火花。技巧是「刮屑一小堆，火花打进去」</li>
+        <li><b>9V 电池 + 钢丝棉</b>：钢丝棉拉细搭在电池两极，几秒起火（应急可用，注意别烫手）</li>
+      </ul>
+      <p>潮湿环境：把火绒放贴身口袋烘干，或在石头上用火烤干再点。风大就挖个浅坑当火塘。</p>`
+  },
+  {
+    cat: "fire", title: "四种火堆，对应四种用途", tags: ["火堆", "结构"],
+    body: `<ul>
+        <li><b>锥形火堆</b>：柴斜靠成锥，最快出火，适合快速取暖</li>
+        <li><b>井字火堆</b>：柴交叉叠放，火稳、有平台，适合烧水做饭</li>
+        <li><b>长火堆</b>：几根长柴并排，火线长，适合两三个人并排取暖</li>
+        <li><b>星形火堆</b>：柴呈放射状推进，最省柴，适合长时间维持</li>
+      </ul>
+      <p>湿柴要<b>劈开取芯</b>，内部是干的。</p>`
+  },
+  {
+    cat: "fire", title: "离火前必须做的三件事", tags: ["防火", "安全"],
+    body: `<ol>
+        <li>用水浇透，不是洒一层</li>
+        <li>用棍子翻动灰烬，把底下的暗火翻出来再浇</li>
+        <li><b>手背靠近灰堆试温</b>，还有热度就继续浇</li>
+      </ol>
+      <p>野外火灾绝大多数起于「看起来灭了的火堆」。灰烬要挖坑埋土或泼水后掩埋。</p>`
+  },
+
+  /* ---------- 庇护 ---------- */
+  {
+    cat: "shelter", title: "选址四条硬规则", tags: ["营地", "选址"],
+    body: `<ul>
+        <li><b>离地</b>：地面导热最快，铺垫比盖被更重要</li>
+        <li><b>背风</b>：找山体背风面、树丛后面，别在垭口和谷底</li>
+        <li><b>近水但不在低处</b>：取水方便，但要离水 50 米以上、高于水面，防山洪</li>
+        <li><b>避开危险物</b>：枯树、松动岩石下方、蚁巢、兽径</li>
+      </ul>
+      <p>还有一个常被忽略的：<b>别睡在谷底</b>。冷空气下沉，谷底夜里比坡上冷好几度。</p>`
+  },
+  {
+    cat: "shelter", title: "三种临时庇护所", tags: ["庇护", "搭建"],
+    body: `<ul>
+        <li><b>披挂棚 lean-to</b>：一根横杆架在两树间，斜搭树枝铺满落叶，开口朝火堆（火在棚外，别烧了）</li>
+        <li><b>A 型架</b>：脊杆 + 两侧斜杆，铺满枝叶，保温最好，但费料</li>
+        <li><b>雪洞 / 雪壕</b>：雪保温性极好，挖洞要留通风孔，入口低于睡处</li>
+      </ul>
+      <p>核心不是「挡住雨」，是<b>隔开地面和风</b>。地面铺 10 厘米以上的干草、松枝、树叶，比盖多厚的衣服都管用。</p>`
+  },
+  {
+    cat: "shelter", title: "保暖的真正原则：干燥 &gt; 厚度", tags: ["保暖", "失温预防"],
+    body: `<ul>
+        <li><b>湿衣服一定脱掉</b>，包括内衣。湿透的棉衣会持续带走体温</li>
+        <li>分层穿：贴身排汗层 + 中间保暖层 + 外层防风防水</li>
+        <li>睡觉前吃东西、活动手脚，让身体带着热量钻进睡袋</li>
+        <li>头、脖子、脚是散热大户，帽子比加一件衣服有效</li>
+      </ul>
+      <p>羽绒湿了几乎不保暖，潮湿环境优先选化纤或羊毛。</p>`
+  },
+
+  /* ---------- 求救 ---------- */
+  {
+    cat: "signal", title: "「三」是国际求救信号", tags: ["求救", "规则"],
+    body: `<p>任何东西重复三次，就是「我需要帮助」：</p>
+      <ul>
+        <li><b>三堆火</b>：三角形摆放，间距 10 米左右，白天加绿枝叶出浓烟</li>
+        <li><b>三声哨</b>：哨子比喊叫省力，传得更远</li>
+        <li><b>三次闪光</b>：用手电或镜子朝飞机方向闪三下，停顿，重复</li>
+        <li><b>三次挥手</b>：双手同时大幅挥动（单手挥是「我很好」）</li>
+      </ul>`
+  },
+  {
+    cat: "signal", title: "地面信号：给飞机看的字", tags: ["求救", "空中"],
+    body: `<ul>
+        <li><b>V</b> = 需要帮助　<b>X</b> = 需要医疗</li>
+        <li><b>箭头</b> = 我往这个方向走了</li>
+        <li><b>SOS</b> = 通用求救</li>
+      </ul>
+      <p>尺寸至少 <b>3 米</b>长（越大越好），用石头、树枝、衣服摆出<b>与地面强对比</b>的形状，选开阔无遮挡的位置。</p>
+      <p>反光信号：镜子、手机屏幕、金属片朝飞机方向扫动 —— 晴天时反光在几公里外都能被看到，比烟更灵。</p>`
+  },
+  {
+    cat: "signal", title: "摩斯电码 SOS：三短三长三短", tags: ["摩斯", "求救"],
+    body: `<p>SOS 是 <b>... --- ...</b>（三短、三长、三短），连续重复发送。</p>
+      <ul>
+        <li>声音：哨子、敲击金属</li>
+        <li>光：手电、镜子</li>
+        <li>动作：挥手、挥布</li>
+      </ul>
+      <p>本应用「工具」页有一键 SOS：屏幕闪白 + 蜂鸣 + 震动，可以直接对着搜救方向使用。</p>`
+  },
+  {
+    cat: "signal", title: "打通求救电话要说什么", tags: ["报警", "电话"],
+    body: `<p>按这个顺序说，救援队能立刻判断：</p>
+      <ol>
+        <li><b>位置</b>：经纬度或最近的地标、村庄、公路编号</li>
+        <li><b>事件</b>：几个人、什么伤、能不能走</li>
+        <li><b>环境</b>：天气、地形、有没有水源</li>
+        <li><b>联系方式</b>：手机号，以及接下来你打算留在原地还是移动</li>
+      </ol>
+      <p>国内常用：<b>110</b> 报警、<b>119</b> 消防 / 救援、<b>120</b> 急救。<b>112</b> 是国际紧急号码，部分国家无卡也能拨。</p>`
+  },
+
+  /* ---------- 急救 ---------- */
+  {
+    cat: "firstaid", title: "失温：最容易被低估的杀手", tags: ["失温", "低温"],
+    body: `<p><b>判断</b>：持续发抖 → 说话含糊、动作笨拙 → 不再发抖但意识模糊（这一步已经很危险）。</p>
+      <p><b>处理</b>：</p>
+      <ul>
+        <li>立刻避风、脱掉湿衣、垫隔热层</li>
+        <li><b>缓慢</b>复温：干衣 + 睡袋 + 同伴体温，重点是躯干，不是四肢</li>
+        <li>给温热的糖水（意识清醒时）</li>
+        <li><b>不要</b>：搓手脚、喝酒、热水浸泡、让患者自己走动</li>
+      </ul>
+      <p>「不发抖了」不是好转，是身体放弃产热的信号，必须马上求救。</p>`
+  },
+  {
+    cat: "firstaid", title: "中暑：先降温，再送医", tags: ["中暑", "高温"],
+    body: `<ul>
+        <li>移到阴凉处，解开衣物，抬高双腿</li>
+        <li>用凉水擦拭颈部、腋下、腹股沟（大血管处降温最快）</li>
+        <li>意识清醒时少量多次喝含电解质的水</li>
+        <li>意识不清、抽搐、体温很高 → <b>立即求救</b>，边降温边等</li>
+      </ul>
+      <p>别给昏迷的人灌水，会呛入气道。</p>`
+  },
+  {
+    cat: "firstaid", title: "大出血：直接加压，别松手", tags: ["止血", "创伤"],
+    body: `<ol>
+        <li>用干净布料<b>直接压住</b>伤口，用手掌根部，全力压</li>
+        <li><b>持续压 10 分钟不要松开看</b>（一松一压会破坏刚形成的血凝块）</li>
+        <li>血渗出来就在上面<b>加盖</b>新布，不要揭掉原来的</li>
+        <li>抬高患肢（在没骨折的前提下）</li>
+      </ol>
+      <p>四肢喷射性大出血、加压无效时，才考虑止血带，并<b>记下绑扎时间</b>。</p>`
+  },
+  {
+    cat: "firstaid", title: "骨折与扭伤：固定，不要复位", tags: ["骨折", "固定"],
+    body: `<ul>
+        <li>不要试图把骨头「掰回去」</li>
+        <li>就地固定：用树枝、登山杖、卷起的杂志，<b>超过上下两个关节</b></li>
+        <li>绑扎松紧以能塞进一根手指为准，每隔一段时间检查末端是否发紫发凉</li>
+        <li>扭伤：休息、冰敷（隔布，每次 15 分钟）、加压、抬高</li>
+      </ul>
+      <p>脊柱可能受伤时（高处坠落、重物压伤），<b>不要搬动</b>，等专业救援。</p>`
+  },
+  {
+    cat: "firstaid", title: "蛇咬：少动、低放、快送医", tags: ["蛇咬", "中毒"],
+    body: `<ul>
+        <li>保持安静，<b>患肢放低到心脏以下</b>，减少毒素扩散</li>
+        <li>取下戒指、手镯等会勒住的东西</li>
+        <li>记住蛇的样子（颜色、花纹），不要去打它</li>
+        <li><b>不要</b>：切开伤口、用嘴吸、冰敷、绑止血带、喝酒</li>
+      </ul>
+      <p>尽量让人抬着走，或缓慢移动，尽快到有抗蛇毒血清的医院。</p>`
+  },
+  {
+    cat: "firstaid", title: "烫伤：流水冲 20 分钟", tags: ["烫伤", "烧伤"],
+    body: `<ul>
+        <li>立刻用<b>流动的凉水冲 20 分钟</b>（这是最关键的一步）</li>
+        <li>小心剪开粘连的衣物，不要撕</li>
+        <li>用干净保鲜膜或无菌纱布松松覆盖</li>
+        <li><b>不要</b>涂牙膏、酱油、油、冰</li>
+        <li>不要挑破水泡</li>
+      </ul>
+      <p>面积大、面部/关节/会阴部烫伤、或发白发黑的深度烫伤，直接送医。</p>`
+  },
+  {
+    cat: "firstaid", title: "心肺复苏：只按压也有效", tags: ["CPR", "急救"],
+    body: `<p>判断：<b>无反应 + 无正常呼吸</b>（只有濒死喘息也算无呼吸）。</p>
+      <ol>
+        <li>呼救，让人打 120 并找 AED</li>
+        <li>让患者仰卧在硬平面上</li>
+        <li>双手交叠压在<b>两乳头连线中点</b>，手臂垂直</li>
+        <li>频率 <b>100–120 次/分</b>，深度 <b>5–6 厘米</b>，让胸廓充分回弹</li>
+        <li>不间断按压，直到患者有反应或救援到达</li>
+      </ol>
+      <p>不熟悉人工呼吸时，<b>持续胸外按压</b>比什么都不做要好得多。</p>`
+  },
+
+  /* ---------- 辨方向 ---------- */
+  {
+    cat: "nav", title: "影子法：只要有太阳就准", tags: ["辨向", "太阳"],
+    body: `<ol>
+        <li>平地插一根直棍，标出影子尖端的位置（点 A）</li>
+        <li>等 <b>15 分钟</b>，再标一次影子尖端（点 B）</li>
+        <li>A → B 的连线大致是<b>由西向东</b></li>
+      </ol>
+      <p>所以：A 侧是西，B 侧是东，垂直连线指向南北。北半球正午太阳偏南，影子指向北。</p>`
+  },
+  {
+    cat: "nav", title: "手表法（北半球，指针表）", tags: ["辨向", "手表"],
+    body: `<p>把<b>时针指向太阳</b>，时针与 12 点刻度的<b>夹角平分线</b>，指向南方。</p>
+      <p>数字表：想象一个表盘再操作。南半球则平分线指向北方。</p>
+      <p>误差来源：真太阳时与标准时差、夏令时、磁偏角。只用来判断大致方位，别用来精确导航。</p>`
+  },
+  {
+    cat: "nav", title: "找北极星：夜间最可靠", tags: ["辨向", "星"],
+    body: `<ol>
+        <li>找到北斗七星（大熊座），像一把勺子</li>
+        <li>勺口两颗星连线，向勺口方向延长约 <b>5 倍距离</b></li>
+        <li>那颗不太亮的星就是<b>北极星</b>，它几乎正对北方</li>
+      </ol>
+      <p>也可以用仙后座的「W」形辅助找。北极星高度角 ≈ 当地纬度。</p>`
+  },
+  {
+    cat: "nav", title: "两个流传很广的错误说法", tags: ["辨向", "误区"],
+    body: `<ul>
+        <li><b>「苔藓长在北面」</b>：不可靠。苔藓喜欢潮湿背阴，山谷、树荫、溪边都会长，跟方向没关系</li>
+        <li><b>「树冠南密北疏」</b>：只在大片开阔地、单一树种时勉强成立，林子里完全不靠谱</li>
+      </ul>
+      <p>可靠的是：太阳轨迹、影子、北极星、水流方向、以及你自己记录的轨迹。</p>`
+  },
+  {
+    cat: "nav", title: "顺水而下，通常能找到人", tags: ["辨向", "脱困"],
+    body: `<p>在山区迷路又必须自行脱困时，<b>沿溪流下行</b>是常见的合理选择：水往低处流，低处通常有村落、道路、水电站。</p>
+      <p>但要注意：</p>
+      <ul>
+        <li>瀑布、峡谷、陡崖可能把你逼到绝路，必要时果断退回</li>
+        <li>溯溪湿滑，摔伤风险高，宁可走旁边的坡地</li>
+        <li>如果已经报过警，<b>留在原地</b>比自行移动更容易被找到</li>
+      </ul>`
+  },
+
+  /* ---------- 食物 ---------- */
+  {
+    cat: "food", title: "「尝一口看看」是最危险的做法", tags: ["可食", "禁忌"],
+    body: `<p>判断野生植物能不能吃，没有捷径。可靠原则：</p>
+      <ul>
+        <li><b>只吃 100% 认得的东西</b>，认不准就不吃</li>
+        <li>避开：乳白色汁液、开伞形花序（伞形科多有毒）、有杏仁味的植物（可能含氰化物）</li>
+        <li>避开：色彩鲜艳的蘑菇、有环有托的蘑菇、长在树上的「木耳」以外的真菌</li>
+        <li>同一种植物第一次只吃一小口，等 8 小时（独自求生时不要冒这个险）</li>
+      </ul>
+      <p>很多毒物中毒有 6–24 小时潜伏期，那时已经在野外无法处理了。</p>`
+  },
+  {
+    cat: "food", title: "优先级：能量密度最高的先找", tags: ["食物", "热量"],
+    body: `<ul>
+        <li><b>坚果、种子</b>：脂肪高，能量密度最高</li>
+        <li><b>块根、块茎</b>：淀粉多，但必须煮熟（有些生吃有毒）</li>
+        <li><b>鱼、昆虫</b>：蛋白质好，昆虫务必彻底煮熟</li>
+        <li><b>浆果</b>：热量低，只作为补充</li>
+      </ul>
+      <p>记住：<b>有水和庇护的情况下，人可以几周不吃东西</b>。为找食物耗尽体力、走失方向，是最常见的错误。</p>`
+  },
+  {
+    cat: "food", title: "该做和不该做的陷阱", tags: ["捕猎", "陷阱"],
+    body: `<p>只做<b>小型</b>陷阱，省力、可重复检查：</p>
+      <ul>
+        <li>套索陷阱：放在兔子、鸟类的兽径上，用细铁丝或绳</li>
+        <li>落石陷阱：需谨慎，容易误伤自己</li>
+        <li>鱼篓 / 鱼梁：溪流窄处用石头围出漏斗形</li>
+      </ul>
+      <p><b>不要</b>：追猎大型动物（耗体力、风险高）、设置无法安全解除的机关、在别人的保护区里下套。</p>
+      <p>所有肉必须<b>彻底煮熟</b>，水煮至少 10 分钟。</p>`
+  },
+  {
+    cat: "food", title: "生火做饭的最小配置", tags: ["烹饪", "做饭"],
+    body: `<ul>
+        <li>一个金属容器（饭盒、易拉罐）就能烧水、煮食、消毒</li>
+        <li>没有锅：石头加热后投入装水的木槽/树皮容器（水不会烧穿容器）</li>
+        <li>烤：把食物包在大叶子里埋进炭火，比明火烤更均匀</li>
+        <li>煮比烤更安全：温度稳定在水沸点，能杀寄生虫</li>
+      </ul>`
+  },
+
+  /* ---------- 看天 ---------- */
+  {
+    cat: "weather", title: "气压：最灵的单指标", tags: ["天气", "气压"],
+    body: `<ul>
+        <li><b>气压下降</b>：天气转坏，可能起风下雨</li>
+        <li><b>气压上升</b>：天气转好</li>
+        <li>24 小时内急降 <b>3 hPa 以上</b>：警惕大风或强对流</li>
+      </ul>
+      <p>手机若有气压计（部分安卓机型），本应用「现在」页会显示实时气压和趋势。没有的话，用「感觉」替代：风向突变、云底压低、闷热无风，都是变天前兆。</p>`
+  },
+  {
+    cat: "weather", title: "看云：12–24 小时预警", tags: ["天气", "云"],
+    body: `<ul>
+        <li><b>卷云</b>（丝缕状、很高）：往往是好天气，但若逐渐增厚变低 → 锋面要来</li>
+        <li><b>高层云 → 雨层云</b>：灰白均匀铺满天空，通常 12–24 小时内下雨</li>
+        <li><b>积雨云</b>：垂直发展、顶部像铁砧 → 雷暴、冰雹、强风</li>
+        <li><b>堡状云 / 絮状高积云</b>：午后对流强，易有雷阵雨</li>
+      </ul>
+      <p>口诀：<b>云越变越低、越变越厚，越要赶紧扎营。</b></p>`
+  },
+  {
+    cat: "weather", title: "算雷暴离你多远", tags: ["雷暴", "安全"],
+    body: `<p>看到闪电开始数秒，听到雷声停止：<b>秒数 ÷ 3 ≈ 公里数</b>。</p>
+      <ul>
+        <li>听到雷声就说明雷暴在 10 公里内，立刻避险</li>
+        <li>躲进建筑或汽车；野外找低洼处、远离孤立高树和山顶</li>
+        <li>蹲下、双脚并拢、不要平躺（减少跨步电压）</li>
+        <li><b>30/30 法则</b>：两次闪电间隔小于 30 秒就躲，最后一声雷后再等 30 分钟</li>
+      </ul>`
+  },
+  {
+    cat: "weather", title: "霜冻和夜雨的征兆", tags: ["天气", "夜间"],
+    body: `<ul>
+        <li><b>霜冻</b>：晴朗无云 + 无风 + 傍晚迅速降温 + 露点接近气温 → 凌晨地面结霜，作物和人都要防</li>
+        <li><b>夜雨</b>：傍晚西边出现厚重的云墙、风向转为偏东、燕子低飞 → 夜里可能下雨，先搭好庇护</li>
+        <li><b>山谷雾</b>：清晨谷底起雾，通常白天会散；若雾不散且越来越低，可能要下雨</li>
+      </ul>`
+  },
+
+  /* ---------- 绳结 ---------- */
+  {
+    cat: "knots", title: "称人结：不会滑脱的固定圈", tags: ["绳结", "固定"],
+    body: `<p>用途：救人、固定、做绳圈。<b>受力后仍然能解开</b>，这是它最大的优点。</p>
+      <p>口诀：<b>兔子出洞，绕树一圈，再回洞</b>。</p>
+      <ul>
+        <li>绳头做一个小圈（洞）</li>
+        <li>绳头从主绳后方绕上来（绕树）</li>
+        <li>绳头穿回小圈（回洞），拉紧</li>
+      </ul>
+      <p>检查：结旁应留 10 厘米以上绳尾。</p>`
+  },
+  {
+    cat: "knots", title: "双套结：往杆子上快速固定", tags: ["绳结", "固定"],
+    body: `<p>用途：把绳子绑到树干、柱子上，开始和结束都方便，可单手调整。</p>
+      <p>做法：绕杆一圈 → 再绕一圈 → 绳头压过第二圈的自己 → 塞进去收紧。</p>
+      <p>特点：<b>受力方向改变时容易松</b>，所以用来挂帐篷绳、封扎，不要用于承重吊人。</p>`
+  },
+  {
+    cat: "knots", title: "八字结：防止绳头脱出", tags: ["绳结", "止滑"],
+    body: `<p>用途：绳尾防脱、攀爬绳的末端保护。</p>
+      <p>做法：绳头绕主绳一圈 → 从自己身上再绕一圈 → 穿出，形成「8」字。</p>
+      <p>比单结更容易解开，且受力后不易卡死。</p>`
+  },
+  {
+    cat: "knots", title: "收紧结：帐篷绳就能调了", tags: ["绳结", "帐篷"],
+    body: `<p>用途：需要随时调节松紧的场合，比如帐篷拉绳、天幕。</p>
+      <p>做法：固定端绑好后，在中段绕一个可滑动的活结，拉动绳尾即可收紧，反向推结体即可放松。</p>
+      <p>湿手、戴手套时也能操作，这是它比「花式结」更实用的原因。</p>`
+  }
+];
+
+/* 摩斯电码表（字母 + 数字 + 常用符号） */
+window.MORSE = {
+  "A": ".-", "B": "-...", "C": "-.-.", "D": "-..", "E": ".", "F": "..-.",
+  "G": "--.", "H": "....", "I": "..", "J": ".---", "K": "-.-", "L": ".-..",
+  "M": "--", "N": "-.", "O": "---", "P": ".--.", "Q": "--.-", "R": ".-.",
+  "S": "...", "T": "-", "U": "..-", "V": "...-", "W": ".--", "X": "-..-",
+  "Y": "-.--", "Z": "--..",
+  "0": "-----", "1": ".----", "2": "..---", "3": "...--", "4": "....-",
+  "5": ".....", "6": "-....", "7": "--...", "8": "---..", "9": "----."
+};
+
+/* 出发前装备清单（按重要度排序，可勾选，本地保存） */
+window.CHECKLIST = [
+  { id: "c1", text: "告诉家人/朋友行程与返回时间", key: true },
+  { id: "c2", text: "两个火种：打火机 + 火柴（防潮袋装）", key: true },
+  { id: "c3", text: "保温毯或轻薄羽绒（失温是第一杀手）", key: true },
+  { id: "c4", text: "饮用水 ≥ 1.5 升 + 净水片/滤水器", key: true },
+  { id: "c5", text: "头灯或手电 + 备用电池", key: true },
+  { id: "c6", text: "哨子（比喊叫省力十倍）", key: false },
+  { id: "c7", text: "小刀或多功能工具", key: false },
+  { id: "c8", text: "离线地图已下载，手机满电 + 充电宝", key: true },
+  { id: "c9", text: "急救包：创可贴、绷带、止痛药、个人药物", key: false },
+  { id: "c10", text: "高热量食物（坚果、能量棒）", key: false },
+  { id: "c11", text: "雨具 / 防风外层", key: false },
+  { id: "c12", text: "指南针（纸质地图备份，别只依赖手机）", key: false }
+];
+
+</script>
+<script>
+/* 荒野手册 FieldKit — 应用逻辑
+   无外部依赖，可离线运行。 */
+
+(function () {
+  'use strict';
+
+  /* ================= 基础工具 ================= */
+  const $ = (s, r) => (r || document).querySelector(s);
+  const $$ = (s, r) => Array.from((r || document).querySelectorAll(s));
+  const D2R = Math.PI / 180, R2D = 180 / Math.PI;
+  const R_EARTH = 6371008.8;
+  const APP = (typeof window.AndroidBridge !== 'undefined') ? window.AndroidBridge : null;
+  const IN_APP = !!APP;
+
+  /** 调原生桥。任何异常都吞掉，保证网页版照常运行 */
+  function call(fn) {
+    if (!APP) return null;
+    try {
+      const f = APP[fn];
+      if (typeof f !== 'function') return null;
+      return f.apply(APP, Array.prototype.slice.call(arguments, 1));
+    } catch (e) {
+      return null;
+    }
+  }
+
+  const wrap360 = (d) => ((d % 360) + 360) % 360;
+  const wrap180 = (d) => { let x = wrap360(d); return x > 180 ? x - 360 : x; };
+
+  function haversine(lat1, lon1, lat2, lon2) {
+    const p1 = lat1 * D2R, p2 = lat2 * D2R;
+    const dp = (lat2 - lat1) * D2R, dl = (lon2 - lon1) * D2R;
+    const a = Math.sin(dp / 2) ** 2 + Math.cos(p1) * Math.cos(p2) * Math.sin(dl / 2) ** 2;
+    return 2 * R_EARTH * Math.asin(Math.min(1, Math.sqrt(a)));
+  }
+
+  function bearing(lat1, lon1, lat2, lon2) {
+    const p1 = lat1 * D2R, p2 = lat2 * D2R, dl = (lon2 - lon1) * D2R;
+    const y = Math.sin(dl) * Math.cos(p2);
+    const x = Math.cos(p1) * Math.sin(p2) - Math.sin(p1) * Math.cos(p2) * Math.cos(dl);
+    return wrap360(Math.atan2(y, x) * R2D);
+  }
+
+  const DIRS = ['北', '东北偏北', '东北', '东北偏东', '东', '东南偏东', '东南', '东南偏南',
+                '南', '西南偏南', '西南', '西南偏西', '西', '西北偏西', '西北', '西北偏北'];
+  const dirName = (deg) => DIRS[Math.round(wrap360(deg) / 22.5) % 16];
+
+  /* 国内地图（高德、腾讯、百度）用的是 GCJ-02 火星坐标，手机 GPS 给的是 WGS-84。
+     把 WGS-84 直接丢给高德，标记会偏 300–800 米，在山区等于指错一条沟。 */
+  function outOfChina(lat, lon) {
+    return !(lon > 73.66 && lon < 135.05 && lat > 3.86 && lat < 53.55);
+  }
+  function tLat(x, y) {
+    let r = -100 + 2 * x + 3 * y + 0.2 * y * y + 0.1 * x * y + 0.2 * Math.sqrt(Math.abs(x));
+    r += (20 * Math.sin(6 * x * Math.PI) + 20 * Math.sin(2 * x * Math.PI)) * 2 / 3;
+    r += (20 * Math.sin(y * Math.PI) + 40 * Math.sin(y / 3 * Math.PI)) * 2 / 3;
+    r += (160 * Math.sin(y / 12 * Math.PI) + 320 * Math.sin(y * Math.PI / 30)) * 2 / 3;
+    return r;
+  }
+  function tLon(x, y) {
+    let r = 300 + x + 2 * y + 0.1 * x * x + 0.1 * x * y + 0.1 * Math.sqrt(Math.abs(x));
+    r += (20 * Math.sin(6 * x * Math.PI) + 20 * Math.sin(2 * x * Math.PI)) * 2 / 3;
+    r += (20 * Math.sin(x * Math.PI) + 40 * Math.sin(x / 3 * Math.PI)) * 2 / 3;
+    r += (150 * Math.sin(x / 12 * Math.PI) + 300 * Math.sin(x / 30 * Math.PI)) * 2 / 3;
+    return r;
+  }
+  function wgs2gcj(lat, lon) {
+    if (outOfChina(lat, lon)) return [lat, lon];
+    const a = 6378245.0, ee = 0.00669342162296594323;
+    let dLat = tLat(lon - 105, lat - 35);
+    let dLon = tLon(lon - 105, lat - 35);
+    const radLat = lat / 180 * Math.PI;
+    let magic = Math.sin(radLat);
+    magic = 1 - ee * magic * magic;
+    const sq = Math.sqrt(magic);
+    dLat = (dLat * 180) / ((a * (1 - ee)) / (magic * sq) * Math.PI);
+    dLon = (dLon * 180) / (a / sq * Math.cos(radLat) * Math.PI);
+    return [lat + dLat, lon + dLon];
+  }
+
+  const pad2 = (n) => String(n).padStart(2, '0');
+  const fmtClock = (d) => pad2(d.getHours()) + ':' + pad2(d.getMinutes());
+
+  function fmtCoord(lat, lon) {
+    const f = (v, pos, neg) => {
+      const a = Math.abs(v);
+      const deg = Math.floor(a);
+      const min = (a - deg) * 60;
+      return deg + '°' + min.toFixed(2).padStart(5, '0') + '′' + (v >= 0 ? pos : neg);
+    };
+    return f(lat, 'N', 'S') + '  ' + f(lon, 'E', 'W');
+  }
+
+  let toastTimer = null;
+  function toast(msg) {
+    const el = $('#toast');
+    el.textContent = msg;
+    el.classList.add('on');
+    clearTimeout(toastTimer);
+    toastTimer = setTimeout(() => el.classList.remove('on'), 2200);
+  }
+
+  /* ================= 本地存储 ================= */
+  const KEY = 'fieldkit.v1';
+  const store = {
+    d: {},
+    load() {
+      try { this.d = JSON.parse(localStorage.getItem(KEY)) || {}; }
+      catch (e) { this.d = {}; }
+    },
+    save() {
+      try { localStorage.setItem(KEY, JSON.stringify(this.d)); } catch (e) {}
+    },
+    get(k, def) { return this.d[k] === undefined ? def : this.d[k]; },
+    set(k, v) { this.d[k] = v; this.save(); }
+  };
+  store.load();
+
+  /* ================= 应用状态 ================= */
+  const S = {
+    lat: null, lon: null, alt: null, acc: null, spd: null,
+    lastFix: 0, geoState: 'idle',          // idle | watching | ok | error
+    heading: null, headingCont: null, headingState: 'idle',
+    start: store.get('start', null),
+    track: store.get('track', []),
+    trackDist: store.get('trackDist', 0),
+    maxAlt: store.get('maxAlt', null),
+    // 原生能力状态
+    tracking: false,        // 后台服务正在记轨迹
+    serviceOn: false,       // 后台服务在跑（含只显示坐标模式）
+    session: 0,             // 原生轨迹的会话号，变了就说明被清空过
+    ledOn: false,           // 相机闪光灯
+    screenOn: store.get('screenOn', false),
+    lock: store.get('lock', null),
+    pressure: { first: null, last: null },
+    sun: null,
+    leadMode: null,                         // null | 'torch' | 'strobe' | 'sos'
+    audio: null,
+    sosTimer: null,
+    strobeTimer: null
+  };
+
+  /* ================= 主题 ================= */
+  function applyTheme(t) {
+    document.documentElement.setAttribute('data-theme', t);
+    $('meta[name="theme-color"]').setAttribute('content', t === 'light' ? '#f4f3ec' : '#0a0e0c');
+    store.set('theme', t);
+  }
+  applyTheme(store.get('theme', 'dark'));
+  $('#btnTheme').addEventListener('click', () => {
+    const next = document.documentElement.getAttribute('data-theme') === 'light' ? 'dark' : 'light';
+    applyTheme(next);
+    drawMap();
+  });
+
+  /* ================= 标签切换 ================= */
+  function goto(name) {
+    $$('.page').forEach(p => p.classList.toggle('active', p.id === 'page-' + name));
+    $$('.tab').forEach(t => t.classList.toggle('on', t.dataset.target === name));
+    $('#main').scrollTop = 0;
+    if (name === 'compass') requestCompassPermission();
+    if (name === 'back') { updateBackUI(); drawMap(); }
+  }
+  $$('.tab').forEach(t => t.addEventListener('click', () => goto(t.dataset.target)));
+
+  /* ================= 时钟 ================= */
+  function tickClock() {
+    const now = new Date();
+    $('#clock').textContent = fmtClock(now);
+    const wd = ['周日', '周一', '周二', '周三', '周四', '周五', '周六'][now.getDay()];
+    $('#dateLine').textContent = `${now.getFullYear()} 年 ${now.getMonth() + 1} 月 ${now.getDate()} 日 · ${wd}`;
+    updateSunProgress(now);
+    setTimeout(tickClock, 1000 - (Date.now() % 1000));
+  }
+
+  /* ================= 日出日落（Sunrise equation） ================= */
+  function toJulian(date) { return date.valueOf() / 86400000 + 2440587.5; }
+  function fromJulian(j) { return new Date((j - 2440587.5) * 86400000); }
+
+  function sunTimes(date, lat, lon) {
+    const n = Math.round(toJulian(date) - 2451545.0 + 0.0008);
+    const Jstar = n - lon / 360;
+    const M = wrap360(357.5291 + 0.98560028 * Jstar);
+    const C = 1.9148 * Math.sin(M * D2R) + 0.02 * Math.sin(2 * M * D2R) + 0.0003 * Math.sin(3 * M * D2R);
+    const lambda = wrap360(M + C + 180 + 102.9372);
+    const Jtransit = 2451545.0 + Jstar + 0.0053 * Math.sin(M * D2R) - 0.0069 * Math.sin(2 * lambda * D2R);
+    const sinDec = Math.sin(lambda * D2R) * Math.sin(23.4397 * D2R);
+    const cosDec = Math.cos(Math.asin(sinDec));
+    const denom = Math.cos(lat * D2R) * cosDec;
+    if (Math.abs(denom) < 1e-9) return null;
+    const cosH = (Math.sin(-0.833 * D2R) - Math.sin(lat * D2R) * sinDec) / denom;
+    if (cosH > 1) return { polar: 'night' };
+    if (cosH < -1) return { polar: 'day' };
+    const H = Math.acos(cosH) * R2D;
+    return {
+      rise: fromJulian(Jtransit - H / 360),
+      set: fromJulian(Jtransit + H / 360),
+      noon: fromJulian(Jtransit)
+    };
+  }
+
+  function refreshSun() {
+    if (S.lat === null || S.lon === null) return;
+    S.sun = sunTimes(new Date(), S.lat, S.lon);
+    const chip = $('#sunChip');
+    if (!S.sun) { chip.textContent = '不可用'; return; }
+    if (S.sun.polar === 'night') {
+      $('#sunriseVal').textContent = '极夜';
+      $('#sunsetVal').textContent = '极夜';
+      chip.textContent = '极夜'; chip.className = 'chip bad';
+      $('#dayLeft').textContent = '当前位于极夜区域，全天无日照。';
+      $('#dayFill').style.width = '0%';
+      return;
+    }
+    if (S.sun.polar === 'day') {
+      $('#sunriseVal').textContent = '极昼';
+      $('#sunsetVal').textContent = '极昼';
+      chip.textContent = '极昼'; chip.className = 'chip ok';
+      $('#dayLeft').textContent = '当前位于极昼区域，全天有日照。';
+      $('#dayFill').style.width = '100%';
+      return;
+    }
+    $('#sunriseVal').textContent = fmtClock(S.sun.rise);
+    $('#sunsetVal').textContent = fmtClock(S.sun.set);
+    chip.textContent = S.geoState === 'ok' ? '已按当前位置' : '按上次位置';
+    chip.className = 'chip ok';
+    updateSunProgress(new Date());
+  }
+
+  function updateSunProgress(now) {
+    if (!S.sun || S.sun.polar) return;
+    const rise = S.sun.rise.getTime(), set = S.sun.set.getTime(), t = now.getTime();
+    const total = set - rise;
+    let pct = 0;
+    if (t <= rise) pct = 0;
+    else if (t >= set) pct = 100;
+    else pct = ((t - rise) / total) * 100;
+    $('#dayFill').style.width = pct.toFixed(1) + '%';
+
+    const leftMs = set - t;
+    const phaseEl = $('#dayPhase');
+    const leftEl = $('#dayLeft');
+    if (leftMs > 0) {
+      $('#dayFill').style.opacity = '1';
+      const h = Math.floor(leftMs / 3600000);
+      const m = Math.round((leftMs % 3600000) / 60000);
+      leftEl.innerHTML = `距日落还有 <b>${h} 小时 ${m} 分</b>`;
+      if (leftMs < 3600000) {
+        phaseEl.textContent = '天快黑了 · 该找营地了';
+        phaseEl.style.color = 'var(--warn)';
+      } else {
+        phaseEl.textContent = '白昼 · 还有充足日照';
+        phaseEl.style.color = '';
+      }
+    } else {
+      $('#dayFill').style.opacity = '.3';
+      const nextRise = S.sun.rise.getTime() + 86400000;
+      const toRise = nextRise - t;
+      const h = Math.floor(toRise / 3600000), m = Math.round((toRise % 3600000) / 60000);
+      leftEl.textContent = `已日落 · 距明天日出约 ${h} 小时 ${m} 分`;
+      phaseEl.textContent = '夜间 · 注意保暖与照明';
+      phaseEl.style.color = 'var(--muted)';
+    }
+  }
+
+  /* ================= 定位 ================= */
+  const geoErrText = {
+    1: '定位权限被拒绝。请在浏览器设置里允许本页面访问位置。',
+    2: '暂时拿不到位置信号。到开阔处、避开高楼与峡谷再试。',
+    3: '定位超时。可能是室内或信号弱，到户外再试。'
+  };
+
+  function setGeoDot(state) {
+    const d = $('#gpsDot');
+    d.className = 'dot ' + (state === 'ok' ? 'on' : state === 'error' ? 'off' : '');
+  }
+
+  /** 把当前位置画到界面上（网页定位和原生服务共用这一处） */
+  function renderPosition() {
+    if (S.lat === null) return;
+    $('#coords').textContent = fmtCoord(S.lat, S.lon);
+    $('#altVal').textContent = (S.alt === null || S.alt === undefined) ? '—' : Math.round(S.alt);
+    $('#accVal').textContent = S.acc ? Math.round(S.acc) : '—';
+    $('#spdVal').textContent = (S.spd === null || S.spd === undefined) ? '—' : (S.spd * 3.6).toFixed(1);
+
+    const chip = $('#locChip');
+    if (S.geoState === 'error') {
+      chip.textContent = '定位失败'; chip.className = 'chip bad';
+    } else {
+      chip.textContent = S.acc && S.acc > 50 ? '信号较弱' : '已定位';
+      chip.className = 'chip ' + (S.acc && S.acc > 50 ? 'bad' : 'ok');
+    }
+    setGeoDot(S.geoState === 'error' ? 'error' : 'ok');
+
+    store.set('lastPos', { lat: S.lat, lon: S.lon, t: Date.now() });
+    if (S.alt !== null && S.alt !== undefined) {
+      if (S.maxAlt === null || S.alt > S.maxAlt) S.maxAlt = S.alt;
+    }
+    updateBackUI();
+    updateCompassTarget();
+    scheduleMap();
+  }
+
+  function onPosition(pos) {
+    const c = pos.coords;
+    S.lat = c.latitude; S.lon = c.longitude;
+    S.alt = c.altitude; S.acc = c.accuracy; S.spd = c.speed;
+    S.lastFix = Date.now();
+    if (S.geoState !== 'ok') {
+      S.geoState = 'ok';
+      refreshSun();
+    }
+
+    const locBtn = $('#btnLocate');
+    if (locBtn.textContent !== '实时更新中') {
+      locBtn.textContent = '实时更新中';
+      locBtn.disabled = true;
+      locBtn.style.opacity = '.55';
+    }
+
+    renderPosition();
+    // 装了 App 时轨迹由原生服务负责，网页这边只负责显示
+    if (!IN_APP) addTrackPoint();
+  }
+
+  function onGeoError(err) {
+    S.geoState = 'error';
+    setGeoDot('error');
+    const chip = $('#locChip');
+    chip.textContent = '定位失败';
+    chip.className = 'chip bad';
+
+    const locBtn = $('#btnLocate');
+    locBtn.textContent = '重试定位';
+    locBtn.disabled = false;
+    locBtn.style.opacity = '1';
+
+    let msg = geoErrText[err.code] || '定位失败，请检查权限设置。';
+    if (location.protocol === 'file:') {
+      msg = '直接双击打开的网页不能用定位。请用附带的「启动本地服务」脚本，或访问部署后的网址。';
+    }
+    toast(msg);
+  }
+
+  function startGeo() {
+    if (!navigator.geolocation) {
+      toast('此浏览器不支持定位。');
+      return;
+    }
+    if (location.protocol === 'file:') {
+      toast('双击打开时不能用定位，请用启动脚本或在线地址。');
+    }
+    if (S.geoState === 'watching' || S.geoState === 'ok') return;
+    S.geoState = 'watching';
+    setGeoDot('');
+    $('#locChip').textContent = '定位中…';
+    $('#locChip').className = 'chip';
+    $('#btnLocate').textContent = '正在搜索卫星…';
+    $('#btnLocate').disabled = true;
+    $('#btnLocate').style.opacity = '.7';
+    navigator.geolocation.watchPosition(onPosition, onGeoError, {
+      enableHighAccuracy: true, maximumAge: 2000, timeout: 20000
+    });
+  }
+  $('#btnLocate').addEventListener('click', startGeo);
+
+  /* ================= 轨迹 ================= */
+  /* 装了 App 时，轨迹的唯一真相在原生服务里（见 TrackService.java）：
+     屏幕一锁 WebView 就停，只有前台服务还在拿 GPS。网页这边按时把新点拉回来显示。 */
+
+  function addTrackPoint() {
+    if (S.lat === null) return;
+    const last = S.track[S.track.length - 1];
+    const now = Date.now();
+    if (last) {
+      const d = haversine(last.lat, last.lon, S.lat, S.lon);
+      if (d < 15 && now - last.t < 45000) return;
+      S.trackDist += d;
+    }
+    S.track.push({ lat: S.lat, lon: S.lon, alt: S.alt, t: now });
+    if (S.track.length > 2000) S.track.shift();
+    store.set('track', S.track);
+    store.set('trackDist', S.trackDist);
+    store.set('maxAlt', S.maxAlt);
+    updateTrackStats();
+  }
+
+  /** 从原生服务同步状态与新增轨迹点 */
+  function pullNative() {
+    if (!IN_APP) return;
+    let st = null;
+    try { st = JSON.parse(call('trackState') || 'null'); } catch (e) { st = null; }
+    if (!st) return;
+
+    S.tracking = !!st.tracking;
+    S.serviceOn = !!st.service;
+
+    // 会话号变了说明原生那边清空或重开过，本地要跟着重置
+    if (st.session && st.session !== S.session) {
+      S.session = st.session;
+      S.track = [];
+      S.trackDist = 0;
+      S.maxAlt = null;
+    }
+
+    if (typeof st.count === 'number' && st.count > S.track.length) {
+      let arr = [];
+      try { arr = JSON.parse(call('trackSince', S.track.length) || '[]') || []; } catch (e) { arr = []; }
+      for (let i = 0; i < arr.length; i++) {
+        const p = arr[i];
+        if (!p || typeof p[0] !== 'number') continue;
+        S.track.push({ lat: p[0], lon: p[1], alt: (p[2] === null ? null : p[2]), t: p[3] });
+      }
+      if (S.track.length > 4000) S.track = S.track.slice(-4000);
+    }
+
+    if (typeof st.dist === 'number') S.trackDist = st.dist;
+    if (st.maxAlt !== null && st.maxAlt !== undefined) {
+      if (S.maxAlt === null || st.maxAlt > S.maxAlt) S.maxAlt = st.maxAlt;
+    }
+
+    // 原生服务拿到的最新定位比网页的更新，就用它（锁屏期间的坐标来源）
+    if (st.lat !== null && st.lon !== null && (st.t || 0) > (S.lastFix || 0)) {
+      S.lat = st.lat; S.lon = st.lon;
+      if (st.alt !== null) S.alt = st.alt;
+      if (st.acc !== null) S.acc = st.acc;
+      S.lastFix = st.t || Date.now();
+      if (S.geoState !== 'error') S.geoState = 'ok';
+      if (!S.sun) refreshSun();
+      renderPosition();
+    }
+
+    updateTrackStats();
+  }
+
+  function updateTrackStats() {
+    $('#trackDist').textContent = (S.trackDist / 1000).toFixed(2);
+    $('#trackAlt').textContent = S.maxAlt === null ? '—' : Math.round(S.maxAlt);
+    $('#trackPts').textContent = S.track.length;
+
+    const chip = $('#trackChip');
+    if (S.tracking) {
+      chip.textContent = '后台记录中'; chip.className = 'chip ok';
+    } else if (S.track.length > 1) {
+      chip.textContent = '已停止'; chip.className = 'chip';
+    } else {
+      chip.textContent = '未记录'; chip.className = 'chip';
+    }
+
+    const btn = $('#btnTrack');
+    if (btn) {
+      if (!IN_APP) {
+        btn.textContent = '后台记录（需装成 App）';
+        btn.className = 'btn ghost';
+      } else {
+        btn.textContent = S.tracking ? '停止后台记录' : '开始后台记录（锁屏也记）';
+        btn.className = 'btn' + (S.tracking ? ' ghost' : '');
+      }
+      btn.disabled = !IN_APP;
+      btn.style.opacity = IN_APP ? '1' : '.55';
+    }
+    const note = $('#trackNote');
+    if (note) {
+      note.innerHTML = IN_APP
+        ? (S.tracking ? '锁屏也在记 · 下拉通知栏或点亮屏幕都能看到坐标' : '不点开始，锁屏后网页会停，轨迹就是断的')
+        : '网页版做不到锁屏记录：装成 App 后由前台服务接管，关屏也继续。';
+    }
+    drawMap();
+  }
+
+  function setStart() {
+    if (S.lat === null) { toast('还没定位，先点「开始定位」。'); return; }
+    S.start = { lat: S.lat, lon: S.lon, alt: S.alt, t: Date.now() };
+    store.set('start', S.start);
+    S.track = [{ lat: S.lat, lon: S.lon, alt: S.alt, t: Date.now() }];
+    S.trackDist = 0;
+    store.set('track', S.track); store.set('trackDist', 0);
+    if (IN_APP) { call('clearTrack'); S.session = 0; }
+    updateTrackStats();
+    updateBackUI();
+    toast('已把此处设为起点，轨迹从这一刻重新计');
+  }
+
+  function clearTrack() {
+    S.track = []; S.trackDist = 0;
+    store.set('track', []); store.set('trackDist', 0);
+    if (IN_APP) { call('clearTrack'); S.session = 0; }
+    updateTrackStats();
+    updateBackUI();
+    toast('轨迹已清空（起点保留）');
+  }
+
+  $('#btnSetStart').addEventListener('click', setStart);
+  $('#btnQuickStart').addEventListener('click', () => { goto('back'); setStart(); });
+  $('#btnClearTrack').addEventListener('click', clearTrack);
+
+  function toggleTracking() {
+    if (!IN_APP) { toast('后台记录要装成 App 才有，网页版做不到。'); return; }
+    if (S.tracking) {
+      // 关掉轨迹后，如果用户还要「锁屏看坐标」，就切到只显示坐标的模式
+      if (store.get('lockCoords', false)) {
+        call('beginTrack', false);
+        S.tracking = false;
+      } else {
+        call('endTrack');
+        S.tracking = false;
+        S.serviceOn = false;
+      }
+      toast('已停止后台记录');
+    } else {
+      const r = call('beginTrack', true);
+      if (r === 'ok') {
+        S.tracking = true;
+        S.serviceOn = true;
+        toast('开始记录，锁屏也不会断');
+      } else {
+        toast('启动后台服务失败：' + r);
+      }
+    }
+    syncSwitchUI();
+    setTimeout(pullNative, 400);
+  }
+  $('#btnTrack').addEventListener('click', toggleTracking);
+
+  function updateBackUI() {
+    const chip = $('#backChip');
+    if (!S.start) {
+      $('#backDist').textContent = '—';
+      $('#backHint').textContent = '在出发地按下「设此处为起点」，迷路时这里会告诉你往回走的方向。';
+      chip.textContent = '未设起点'; chip.className = 'chip';
+      return;
+    }
+    const t = new Date(S.start.t);
+    chip.textContent = `起点 ${pad2(t.getMonth() + 1)}/${pad2(t.getDate())} ${fmtClock(t)}`;
+    chip.className = 'chip ok';
+
+    if (S.lat === null) {
+      $('#backHint').textContent = '已有起点，但当前没有定位。点「开始定位」后即可计算返程方向。';
+      return;
+    }
+    const d = haversine(S.lat, S.lon, S.start.lat, S.start.lon);
+    const b = bearing(S.lat, S.lon, S.start.lat, S.start.lon);
+    $('#backDist').textContent = d < 1000 ? Math.round(d) : (d / 1000).toFixed(2);
+    $('.big-dist small').textContent = d < 1000 ? '米回到起点' : '公里回到起点';
+
+    let hint = `起点位于你的 <b>${dirName(b)}</b> 方向（方位 ${Math.round(b)}°）`;
+    if (d < 12) hint = '<b>你就在起点附近</b>（12 米以内）';
+    $('#backHint').innerHTML = hint;
+    updateCompassTarget();
+  }
+
+  function exportGPX() {
+    if (!S.track.length) { toast('还没有轨迹可以导出'); return; }
+    const pts = S.track.map(p => {
+      const time = new Date(p.t).toISOString();
+      const ele = (p.alt === null || p.alt === undefined) ? '' : `<ele>${p.alt.toFixed(1)}</ele>`;
+      return `<trkpt lat="${p.lat.toFixed(6)}" lon="${p.lon.toFixed(6)}">${ele}<time>${time}</time></trkpt>`;
+    }).join('\n');
+    const gpx = `<?xml version="1.0" encoding="UTF-8"?>
+<gpx version="1.1" creator="FieldKit" xmlns="http://www.topografix.com/GPX/1/1">
+<trk><name>FieldKit 轨迹</name><trkseg>
+${pts}
+</trkseg></trk></gpx>`;
+
+    const d = new Date();
+    const stamp = `${d.getFullYear()}${pad2(d.getMonth() + 1)}${pad2(d.getDate())}-${pad2(d.getHours())}${pad2(d.getMinutes())}`;
+    const name = `fieldkit-${stamp}.gpx`;
+
+    // WebView 里 a[download] + blob 不会真的下载（没有 DownloadListener 就静默失败），
+    // 所以装成 App 后交给原生写进公共「下载」目录
+    if (IN_APP) {
+      const msg = call('exportGpx', gpx, name);
+      toast(msg || '导出失败');
+      return;
+    }
+
+    const blob = new Blob([gpx], { type: 'application/gpx+xml' });
+    const a = document.createElement('a');
+    a.href = URL.createObjectURL(blob);
+    a.download = name;
+    document.body.appendChild(a); a.click();
+    setTimeout(() => { URL.revokeObjectURL(a.href); a.remove(); }, 1500);
+    toast('已导出 ' + S.track.length + ' 个轨迹点');
+  }
+  $('#btnExport').addEventListener('click', exportGPX);
+
+  /* ================= 离线示意地图 =================
+     不下载瓦片：所有线条都由本机坐标直接画。没有网络、没有地图服务也能看方向关系。 */
+  const MAP = { zoom: 1, follow: true, cLat: null, cLon: null, drag: null, ptrs: new Map(), pinch: 0 };
+  const M_LAT = 110540;                       // 每度纬度约多少米
+  const mPerDegLon = (lat) => 111320 * Math.cos(lat * D2R);
+
+  let mapCv = null, mapCtx = null, mapTimer = null;
+
+  function scheduleMap() {
+    if (mapTimer) return;
+    mapTimer = setTimeout(() => { mapTimer = null; drawMap(); }, 120);
+  }
+
+  function mapColors() {
+    const light = document.documentElement.getAttribute('data-theme') === 'light';
+    return light
+      ? { bg: '#eceade', grid: '#d9d5c6', track: '#0d6e5f', start: '#0d6e5f', now: '#bd3219',
+          text: '#42524a', sub: '#7d8b83', ring: 'rgba(189,50,25,.13)' }
+      : { bg: '#070b09', grid: '#1b2620', track: '#4fd1a5', start: '#4fd1a5', now: '#ff6b57',
+          text: '#93a69b', sub: '#5f7169', ring: 'rgba(255,107,87,.13)' };
+  }
+
+  function niceStep(v) {
+    if (!isFinite(v) || v <= 0) return 100;
+    const p = Math.pow(10, Math.floor(Math.log10(v)));
+    const n = v / p;
+    return (n <= 1 ? 1 : n <= 2 ? 2 : n <= 5 ? 5 : 10) * p;
+  }
+
+  function drawMap() {
+    if (!mapCv) {
+      mapCv = $('#mapCanvas');
+      if (!mapCv) return;
+      mapCtx = mapCv.getContext('2d');
+      bindMapEvents();
+    }
+    const box = mapCv.parentElement;
+    const w = box.clientWidth, h = box.clientHeight;
+    if (!w || !h) return;
+
+    const dpr = Math.min(window.devicePixelRatio || 1, 2);
+    if (mapCv.width !== Math.round(w * dpr) || mapCv.height !== Math.round(h * dpr)) {
+      mapCv.width = Math.round(w * dpr);
+      mapCv.height = Math.round(h * dpr);
+    }
+    const ctx = mapCtx;
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    const T = mapColors();
+
+    if (MAP.follow) {
+      if (S.lat !== null) { MAP.cLat = S.lat; MAP.cLon = S.lon; }
+      else if (S.start) { MAP.cLat = S.start.lat; MAP.cLon = S.start.lon; }
+    }
+    ctx.fillStyle = T.bg;
+    ctx.fillRect(0, 0, w, h);
+
+    if (MAP.cLat === null) {
+      ctx.fillStyle = T.sub;
+      ctx.font = '12.5px system-ui,sans-serif';
+      ctx.textAlign = 'center';
+      ctx.fillText('还没有坐标', w / 2, h / 2 - 8);
+      ctx.fillText('点上面「开始定位」后这里会画出轨迹', w / 2, h / 2 + 14);
+      return;
+    }
+
+    const mpp = 700 / MAP.zoom / w;                    // 米 / 像素
+    const cxW = MAP.cLon * mPerDegLon(MAP.cLat);
+    const cyW = -MAP.cLat * M_LAT;
+    const P = (lat, lon) => [
+      w / 2 + (lon * mPerDegLon(MAP.cLat) - cxW) / mpp,
+      h / 2 + (-lat * M_LAT - cyW) / mpp
+    ];
+
+    // 网格
+    const step = niceStep(mpp * 72);
+    ctx.strokeStyle = T.grid;
+    ctx.lineWidth = 1;
+    const halfW = (w / 2) * mpp, halfH = (h / 2) * mpp;
+    for (let x = Math.ceil((cxW - halfW) / step) * step; x <= cxW + halfW; x += step) {
+      const px = Math.round(w / 2 + (x - cxW) / mpp) + .5;
+      ctx.beginPath(); ctx.moveTo(px, 0); ctx.lineTo(px, h); ctx.stroke();
+    }
+    for (let y = Math.ceil((cyW - halfH) / step) * step; y <= cyW + halfH; y += step) {
+      const py = Math.round(h / 2 + (y - cyW) / mpp) + .5;
+      ctx.beginPath(); ctx.moveTo(0, py); ctx.lineTo(w, py); ctx.stroke();
+    }
+
+    // 轨迹
+    if (S.track.length > 1) {
+      ctx.strokeStyle = T.track;
+      ctx.lineWidth = 2.4;
+      ctx.lineJoin = 'round';
+      ctx.lineCap = 'round';
+      ctx.beginPath();
+      for (let i = 0; i < S.track.length; i++) {
+        const p = S.track[i];
+        const xy = P(p.lat, p.lon);
+        if (i === 0) ctx.moveTo(xy[0], xy[1]);
+        else ctx.lineTo(xy[0], xy[1]);
+      }
+      ctx.stroke();
+    }
+
+    // 起点
+    if (S.start) {
+      const s = P(S.start.lat, S.start.lon);
+      ctx.strokeStyle = T.start;
+      ctx.lineWidth = 1.5;
+      ctx.beginPath(); ctx.arc(s[0], s[1], 9, 0, Math.PI * 2); ctx.stroke();
+      ctx.fillStyle = T.start;
+      ctx.beginPath(); ctx.arc(s[0], s[1], 4.5, 0, Math.PI * 2); ctx.fill();
+      ctx.font = '10.5px system-ui,sans-serif';
+      ctx.textAlign = 'center';
+      ctx.fillText('起点', s[0], s[1] - 14);
+    }
+
+    // 当前位置
+    if (S.lat !== null) {
+      const n = P(S.lat, S.lon);
+
+      if (S.acc) {
+        const r = Math.min(S.acc / mpp, Math.max(w, h));
+        ctx.fillStyle = T.ring;
+        ctx.beginPath(); ctx.arc(n[0], n[1], r, 0, Math.PI * 2); ctx.fill();
+      }
+
+      if (S.heading !== null) {
+        const a = (S.heading - 90) * D2R;
+        ctx.fillStyle = T.ring;
+        ctx.beginPath();
+        ctx.moveTo(n[0], n[1]);
+        ctx.arc(n[0], n[1], 30, a - 0.36, a + 0.36);
+        ctx.closePath();
+        ctx.fill();
+      }
+
+      ctx.fillStyle = T.now;
+      ctx.beginPath(); ctx.arc(n[0], n[1], 5.5, 0, Math.PI * 2); ctx.fill();
+      ctx.strokeStyle = T.bg;
+      ctx.lineWidth = 2;
+      ctx.beginPath(); ctx.arc(n[0], n[1], 5.5, 0, Math.PI * 2); ctx.stroke();
+    }
+
+    // 比例尺（带底衬，压住轨迹也看得清）
+    const barPx = step / mpp;
+    ctx.globalAlpha = .82;
+    ctx.fillStyle = T.bg;
+    ctx.fillRect(0, h - 30, barPx + 14, 30);
+    ctx.fillRect(w - 62, h - 22, 62, 22);
+    ctx.globalAlpha = 1;
+    ctx.strokeStyle = T.text;
+    ctx.lineWidth = 1.5;
+    ctx.beginPath();
+    ctx.moveTo(10, h - 13); ctx.lineTo(10 + barPx, h - 13);
+    ctx.moveTo(10, h - 17); ctx.lineTo(10, h - 9);
+    ctx.moveTo(10 + barPx, h - 17); ctx.lineTo(10 + barPx, h - 9);
+    ctx.stroke();
+    ctx.fillStyle = T.text;
+    ctx.font = '10px ui-monospace,Consolas,monospace';
+    ctx.textAlign = 'left';
+    ctx.fillText(step >= 1000 ? (step / 1000) + ' km' : step + ' m', 10, h - 19);
+
+    // 指北
+    ctx.save();
+    ctx.translate(16, 20);
+    ctx.strokeStyle = T.text;
+    ctx.fillStyle = T.text;
+    ctx.lineWidth = 1.4;
+    ctx.beginPath(); ctx.moveTo(0, 8); ctx.lineTo(0, -5); ctx.stroke();
+    ctx.beginPath(); ctx.moveTo(0, -9); ctx.lineTo(4, -2); ctx.lineTo(-4, -2); ctx.closePath(); ctx.fill();
+    ctx.font = '9.5px system-ui,sans-serif';
+    ctx.textAlign = 'center';
+    ctx.fillText('N', 0, 19);
+    ctx.restore();
+
+    // 比例提示 + 跟随状态
+    ctx.fillStyle = T.sub;
+    ctx.font = '10px ui-monospace,Consolas,monospace';
+    ctx.textAlign = 'right';
+    ctx.fillText((mpp).toFixed(mpp < 10 ? 1 : 0) + ' m/px', w - 10, h - 10);
+
+    const fb = $('#mapFollow');
+    if (fb) fb.classList.toggle('on', MAP.follow);
+  }
+
+  function mapZoom(factor, ax, ay) {
+    const before = MAP.zoom;
+    MAP.zoom = Math.max(0.04, Math.min(12, MAP.zoom * factor));
+    if (MAP.zoom === before) return;
+
+    // 还没有坐标时只改缩放，不要动中心（否则中心会变成 NaN）
+    if (MAP.cLat === null) { drawMap(); return; }
+
+    // 以点击/双指中心为锚缩放，避免画面跳走
+    if (ax !== undefined && mapCv) {
+      const box = mapCv.parentElement;
+      const w = box.clientWidth, h = box.clientHeight;
+      const mpp0 = 700 / before / w;
+      const mpp1 = 700 / MAP.zoom / w;
+      const dx = (ax - w / 2) * (mpp1 - mpp0);
+      const dy = (ay - h / 2) * (mpp1 - mpp0);
+      MAP.cLon -= dx / mPerDegLon(MAP.cLat);
+      MAP.cLat += dy / M_LAT;
+      MAP.follow = false;
+    } else {
+      MAP.follow = false;
+    }
+    drawMap();
+  }
+
+  function bindMapEvents() {
+    if (!mapCv || mapCv.dataset.bound) return;
+    mapCv.dataset.bound = '1';
+
+    const dist = () => {
+      const a = Array.from(MAP.ptrs.values());
+      return Math.hypot(a[0].x - a[1].x, a[0].y - a[1].y);
+    };
+
+    mapCv.addEventListener('pointerdown', e => {
+      mapCv.setPointerCapture(e.pointerId);
+      MAP.ptrs.set(e.pointerId, { x: e.clientX, y: e.clientY });
+      if (MAP.ptrs.size === 1) MAP.drag = { x: e.clientX, y: e.clientY };
+      if (MAP.ptrs.size === 2) MAP.pinch = dist();
+    });
+
+    mapCv.addEventListener('pointermove', e => {
+      const p = MAP.ptrs.get(e.pointerId);
+      if (!p) return;
+      const box = mapCv.parentElement;
+      const w = box.clientWidth;
+      const mpp = 700 / MAP.zoom / w;
+
+      if (MAP.ptrs.size >= 2) {
+        p.x = e.clientX; p.y = e.clientY;
+        const d = dist();
+        if (MAP.pinch > 0 && d > 0) {
+          MAP.zoom = Math.max(0.04, Math.min(12, MAP.zoom * (d / MAP.pinch)));
+          MAP.pinch = d;
+          MAP.follow = false;
+          scheduleMap();
+        }
+        return;
+      }
+
+      if (!MAP.drag) return;
+      const dx = e.clientX - MAP.drag.x;
+      const dy = e.clientY - MAP.drag.y;
+      p.x = e.clientX; p.y = e.clientY;
+      MAP.drag = { x: e.clientX, y: e.clientY };
+      if (MAP.cLat === null) return;
+      MAP.cLon -= dx * mpp / mPerDegLon(MAP.cLat);
+      MAP.cLat += dy * mpp / M_LAT;
+      MAP.follow = false;
+      scheduleMap();
+    });
+
+    const up = e => {
+      MAP.ptrs.delete(e.pointerId);
+      if (MAP.ptrs.size < 2) MAP.pinch = 0;
+      if (MAP.ptrs.size === 0) MAP.drag = null;
+    };
+    mapCv.addEventListener('pointerup', up);
+    mapCv.addEventListener('pointercancel', up);
+    mapCv.addEventListener('pointerleave', up);
+
+    mapCv.addEventListener('wheel', e => {
+      e.preventDefault();
+      const r = mapCv.getBoundingClientRect();
+      mapZoom(e.deltaY < 0 ? 1.25 : 0.8, e.clientX - r.left, e.clientY - r.top);
+    }, { passive: false });
+  }
+
+  /** 缩放到能把整段轨迹和起点都装进画面 */
+  function fitMap() {
+    if (!mapCv) return;
+    const box = mapCv.parentElement;
+    const w = box.clientWidth, h = box.clientHeight;
+    if (!w || !h) return;
+
+    let minLat = 90, maxLat = -90, minLon = 180, maxLon = -180;
+    const eat = (lat, lon) => {
+      if (lat < minLat) minLat = lat;
+      if (lat > maxLat) maxLat = lat;
+      if (lon < minLon) minLon = lon;
+      if (lon > maxLon) maxLon = lon;
+    };
+    for (let i = 0; i < S.track.length; i++) eat(S.track[i].lat, S.track[i].lon);
+    if (S.start) eat(S.start.lat, S.start.lon);
+    if (S.lat !== null) eat(S.lat, S.lon);
+    if (minLat > maxLat) return;
+
+    MAP.cLat = (minLat + maxLat) / 2;
+    MAP.cLon = (minLon + maxLon) / 2;
+    const spanY = Math.max(60, (maxLat - minLat) * M_LAT);
+    const spanX = Math.max(60, (maxLon - minLon) * mPerDegLon(MAP.cLat));
+    const mpp = Math.max(spanX / (w * 0.8), spanY / (h * 0.8));
+    MAP.zoom = Math.max(0.04, Math.min(12, 700 / (mpp * w)));
+    MAP.follow = false;
+    drawMap();
+  }
+
+  const mapIn = $('#mapIn'), mapOut = $('#mapOut'), mapFollow = $('#mapFollow'), mapFit = $('#mapFit');
+  if (mapIn) mapIn.addEventListener('click', () => mapZoom(1.6));
+  if (mapOut) mapOut.addEventListener('click', () => mapZoom(1 / 1.6));
+  if (mapFit) mapFit.addEventListener('click', fitMap);
+  if (mapFollow) mapFollow.addEventListener('click', () => {
+    MAP.follow = true;
+    drawMap();
+  });
+
+  /* ================= 气压 / 天气推测 ================= */
+  function initPressure() {
+    const Ctor = window.AmbientPressureSensor || window.PressureSensor;
+    const body = $('#wxBody');
+    const chip = $('#wxChip');
+    if (!Ctor) {
+      chip.textContent = '无传感器';
+      body.innerHTML = '此设备或浏览器不提供气压读数。<br>仍可看天判断：<b>云层变低变厚、风向突变、闷热无风</b>，都是变天前兆。';
+      return;
+    }
+    let sensor;
+    try {
+      sensor = new Ctor({ frequency: 1 });
+    } catch (e) {
+      chip.textContent = '无传感器';
+      body.innerHTML = '气压传感器不可用。用云和风判断天气同样可靠。';
+      return;
+    }
+    chip.textContent = '已连接';
+    chip.className = 'chip ok';
+
+    sensor.addEventListener('reading', () => {
+      const hpa = sensor.pressure / 100;
+      const now = Date.now();
+      if (!S.pressure.first) S.pressure.first = { v: hpa, t: now };
+      S.pressure.last = { v: hpa, t: now };
+
+      const span = (now - S.pressure.first.t) / 3600000;
+      const delta = hpa - S.pressure.first.v;
+      let trendText = '记录中…', trendColor = 'var(--muted)';
+      if (span >= 0.05) {
+        if (delta <= -1.5) { trendText = '气压下降 · 天气转坏'; trendColor = 'var(--danger)'; }
+        else if (delta >= 1.5) { trendText = '气压上升 · 天气转好'; trendColor = 'var(--accent)'; }
+        else { trendText = '气压平稳 · 天气稳定'; trendColor = 'var(--accent)'; }
+      }
+      const arrow = delta > 0.3 ? '↑' : delta < -0.3 ? '↓' : '→';
+      body.innerHTML = `<div class="mono" style="font-size:26px;font-weight:600">${hpa.toFixed(1)} <span style="font-size:12px;color:var(--muted)">hPa</span>
+        <span style="float:right;color:${trendColor}">${arrow} ${delta >= 0 ? '+' : ''}${delta.toFixed(1)}</span></div>
+        <div style="margin-top:6px;color:${trendColor}">${trendText}</div>
+        <div class="hint">3 小时内每下降 3 hPa，通常意味着 6–12 小时内有风雨。</div>`;
+    });
+    sensor.addEventListener('error', () => {
+      chip.textContent = '读取失败';
+      body.textContent = '气压传感器读取失败，改看云和风判断。';
+    });
+    sensor.start();
+  }
+
+  /* ================= 罗盘 ================= */
+  function buildCompassDial() {
+    const svg = $('#compassSvg');
+    const NS = 'http://www.w3.org/2000/svg';
+    let html = '<g transform="translate(100,100)">';
+    for (let d = 0; d < 360; d += 5) {
+      // 正十字方向有方位字标注，不再画长刻度，避免与文字挤在一起
+      const major = d % 45 === 0 && d % 90 !== 0;
+      const mid = d % 15 === 0;
+      const len = major ? 11 : mid ? 7 : 3.5;
+      const a = (d - 90) * D2R;
+      const r1 = 92, r2 = 92 - len;
+      const x1 = Math.cos(a) * r1, y1 = Math.sin(a) * r1;
+      const x2 = Math.cos(a) * r2, y2 = Math.sin(a) * r2;
+      const color = major ? 'var(--text)' : 'var(--line)';
+      const w = major ? 1.6 : 1;
+      html += `<line x1="${x1.toFixed(2)}" y1="${y1.toFixed(2)}" x2="${x2.toFixed(2)}" y2="${y2.toFixed(2)}" stroke="${color}" stroke-width="${w}" stroke-linecap="round"/>`;
+    }
+    const labels = [['北', 0], ['东', 90], ['南', 180], ['西', 270]];
+    labels.forEach(([txt, deg]) => {
+      const a = (deg - 90) * D2R;
+      const x = Math.cos(a) * 66, y = Math.sin(a) * 66;
+      const isN = deg === 0;
+      html += `<text x="${x.toFixed(2)}" y="${(y + 5).toFixed(2)}" text-anchor="middle" font-size="${isN ? 17 : 13}" font-weight="${isN ? 700 : 400}" fill="${isN ? 'var(--accent)' : 'var(--muted)'}">${txt}</text>`;
+    });
+    for (let d = 30; d < 360; d += 30) {
+      if (d % 90 === 0) continue;
+      const a = (d - 90) * D2R;
+      const x = Math.cos(a) * 74, y = Math.sin(a) * 74;
+      html += `<text x="${x.toFixed(2)}" y="${(y + 4).toFixed(2)}" text-anchor="middle" font-size="9" fill="var(--muted)">${d}</text>`;
+    }
+    html += '</g>';
+    svg.innerHTML = html;
+  }
+
+  function requestCompassPermission() {
+    const D = window.DeviceOrientationEvent;
+    if (!D) {
+      $('#headingDir').textContent = '设备不支持罗盘';
+      return;
+    }
+    if (typeof D.requestPermission === 'function') {
+      D.requestPermission().then(res => {
+        if (res === 'granted') bindOrientation();
+        else $('#headingDir').textContent = '传感器权限被拒绝';
+      }).catch(() => { $('#headingDir').textContent = '传感器权限被拒绝'; });
+    } else {
+      bindOrientation();
+    }
+  }
+
+  let orientationBound = false;
+  function bindOrientation() {
+    if (orientationBound) return;
+    orientationBound = true;
+    window.addEventListener('deviceorientationabsolute', onOrient, true);
+    window.addEventListener('deviceorientation', onOrient, true);
+  }
+
+  function onOrient(e) {
+    let h = null;
+    if (typeof e.webkitCompassHeading === 'number' && !isNaN(e.webkitCompassHeading)) {
+      h = e.webkitCompassHeading;           // iOS：已是罗盘方位角
+    } else if (e.absolute === true && typeof e.alpha === 'number') {
+      h = 360 - e.alpha;                    // Android：alpha 逆时针，转为顺时针方位
+    } else if (typeof e.alpha === 'number' && S.headingState !== 'ok') {
+      h = 360 - e.alpha;                    // 兜底（可能未对准真北）
+    }
+    if (h === null || isNaN(h)) return;
+
+    S.headingState = 'ok';
+    S.heading = wrap360(h);
+
+    // 连续化，避免 359°→0° 时盘面倒转一圈
+    if (S.headingCont === null) S.headingCont = S.heading;
+    else S.headingCont += wrap180(S.heading - wrap360(S.headingCont));
+
+    updateCompassUI();
+  }
+
+  function updateCompassUI() {
+    if (S.heading === null) return;
+    $('#compassSvg').style.transform = `rotate(${-S.headingCont}deg)`;
+    $('#headingDeg').textContent = String(Math.round(S.heading)).padStart(3, '0');
+    $('#headingDir').textContent = dirName(S.heading);
+
+    // 锁定方位提示
+    if (S.lock !== null) {
+      const off = wrap180(S.lock - S.heading);
+      const absOff = Math.abs(off);
+      const out = $('#lockOut');
+      out.hidden = false;
+      const turn = absOff < 6 ? '<b style="color:var(--accent)">已对准</b>'
+        : absOff < 45 ? '微调'
+        : absOff < 135 ? '转 ' + (off > 0 ? '右' : '左')
+        : '转身';
+      out.innerHTML = `目标方位 <b>${Math.round(S.lock)}°</b>（${dirName(S.lock)}）<br>
+        当前偏差 ${off > 0 ? '+' : ''}${Math.round(off)}° · ${turn}`;
+      $('#lockChip').textContent = '已锁定';
+      $('#lockChip').className = 'chip ok';
+    }
+    updateBackArrow();
+  }
+
+  function updateBackArrow() {
+    if (!S.start || S.lat === null) return;
+    const b = bearing(S.lat, S.lon, S.start.lat, S.start.lon);
+    const rel = S.heading === null ? b : wrap180(b - S.heading);
+    $('#backArrow').style.transform = `rotate(${rel}deg)`;
+    $('#backArrow').style.transformOrigin = '50% 50%';
+    $('#backArrow').style.transition = 'transform .12s linear';
+  }
+
+  function updateCompassTarget() {
+    const chip = $('#lockChip');
+    if (S.lock !== null) {
+      $('#lockInfo').textContent = '已锁定一个方位。走到岔路口时，让箭头对准它就能保持原方向。';
+    }
+  }
+
+  $('#btnLock').addEventListener('click', () => {
+    if (S.heading === null) { toast('还没有罗盘读数，先允许传感器权限。'); return; }
+    S.lock = S.heading;
+    store.set('lock', S.lock);
+    updateCompassUI();
+    toast('已锁定 ' + Math.round(S.lock) + '°');
+  });
+
+  $('#btnToStart').addEventListener('click', () => {
+    if (!S.start) { toast('先到「返回」页设置起点。'); return; }
+    if (S.lat === null) { toast('还没定位。'); return; }
+    S.lock = bearing(S.lat, S.lon, S.start.lat, S.start.lon);
+    store.set('lock', S.lock);
+    updateCompassUI();
+    toast('已锁定指向起点的方位');
+  });
+
+  /* ================= 知识库 ================= */
+  let activeCat = 'all';
+
+  function renderCats() {
+    const box = $('#catChips');
+    box.innerHTML = CATS.map(c =>
+      `<button class="chip-btn${c.id === activeCat ? ' on' : ''}" data-cat="${c.id}">${c.name}</button>`
+    ).join('');
+    $$('.chip-btn', box).forEach(b => b.addEventListener('click', () => {
+      activeCat = b.dataset.cat;
+      renderCats();
+      renderGuide();
+    }));
+  }
+
+  function renderGuide() {
+    const q = $('#q').value.trim().toLowerCase();
+    const score = (item) => {
+      if (!q) return 0;
+      const t = item.title.toLowerCase();
+      if (t.indexOf(q) === 0) return 3;
+      if (t.indexOf(q) >= 0) return 2;
+      if ((item.tags || []).join(' ').toLowerCase().indexOf(q) >= 0) return 1;
+      return 0;
+    };
+    const list = GUIDE.filter(item => {
+      const catOk = activeCat === 'all' || item.cat === activeCat;
+      if (!catOk) return false;
+      if (!q) return true;
+      const hay = (item.title + ' ' + item.body + ' ' + (item.tags || []).join(' ')).toLowerCase();
+      return hay.indexOf(q) >= 0;
+    }).sort((a, b) => score(b) - score(a));
+
+    const box = $('#guideList');
+    if (!list.length) {
+      box.innerHTML = '<div class="empty">没找到相关内容。<br>试试「水」「火」「失温」「方向」。</div>';
+      return;
+    }
+    box.innerHTML = list.map((item) => `
+      <details class="entry">
+        <summary><span class="etitle">${item.title}</span><span class="tag">${catName(item.cat)}</span></summary>
+        <div class="body">${item.body}</div>
+      </details>`).join('');
+  }
+
+  function catName(id) {
+    const c = CATS.find(x => x.id === id);
+    return c ? c.name : '';
+  }
+
+  $('#q').addEventListener('input', renderGuide);
+  renderCats();
+  renderGuide();
+
+  /* ================= 工具：SOS / 照明 ================= */
+  function beep(freq, ms) {
+    try {
+      if (!S.audio) S.audio = new (window.AudioContext || window.webkitAudioContext)();
+      const ctx = S.audio;
+      if (ctx.state === 'suspended') ctx.resume();
+      const osc = ctx.createOscillator();
+      const gain = ctx.createGain();
+      osc.type = 'sine';
+      osc.frequency.value = freq || 880;
+      gain.gain.value = 0.0001;
+      osc.connect(gain); gain.connect(ctx.destination);
+      const t = ctx.currentTime;
+      gain.gain.exponentialRampToValueAtTime(0.25, t + 0.012);
+      gain.gain.exponentialRampToValueAtTime(0.0001, t + ms / 1000);
+      osc.start(t);
+      osc.stop(t + ms / 1000 + 0.03);
+    } catch (e) {}
+  }
+
+  function vib(pattern) {
+    const bridge = window.AndroidBridge;
+    if (bridge && typeof bridge.vibrate === 'function') {
+      try {
+        const ms = Array.isArray(pattern)
+          ? pattern.reduce((a, b) => a + (Number(b) || 0), 0)
+          : pattern;
+        bridge.vibrate(Math.round(ms) || 40);
+        return;
+      } catch (e) { }
+    }
+    if (navigator.vibrate) { try { navigator.vibrate(pattern); } catch (e) {} }
+  }
+
+  const SOS = [['S', '...'], ['O', '---'], ['S', '...']];
+
+  function runSos() {
+    const layer = $('#flashLayer');
+    let i = 0;
+    const unit = 160;
+
+    function step() {
+      if (!S.sosOn) return;
+      const ch = SOS[i % 3][1];
+      let j = 0;
+      const charLoop = () => {
+        if (!S.sosOn) return;
+        if (j >= ch.length) {
+          i++;
+          setTimeout(step, unit * 3);
+          return;
+        }
+        const dash = ch[j] === '-';
+        const dur = dash ? unit * 3 : unit;
+        layer.style.background = '#fff';
+        layer.style.opacity = '1';
+        beep(1000, dur);
+        vib(dur);
+        setTimeout(() => {
+          layer.style.background = '#000';
+          layer.style.opacity = '0';
+          j++;
+          setTimeout(charLoop, unit);
+        }, dur);
+      };
+      charLoop();
+    }
+    step();
+  }
+
+  function stopLead() {
+    S.leadMode = null;
+    S.sosOn = false;
+    clearInterval(S.strobeTimer);
+    S.strobeTimer = null;
+    const layer = $('#flashLayer');
+    layer.classList.remove('on');
+    layer.style.background = '#fff';
+    layer.style.opacity = '1';
+    $('#btnSos').classList.remove('on');
+    $('#btnSos').textContent = 'S O S';
+  }
+
+  function openLayer(mode) {
+    const layer = $('#flashLayer');
+    layer.classList.add('on');
+    layer.style.opacity = '1';
+    layer.style.background = '#fff';
+    S.leadMode = mode;
+  }
+
+  $('#btnSos').addEventListener('click', () => {
+    if (S.sosOn) { stopLead(); return; }
+    S.sosOn = true;
+    $('#btnSos').classList.add('on');
+    $('#btnSos').textContent = '停止';
+    openLayer('sos');
+    runSos();
+    toast('SOS 循环中，再点一次停止');
+  });
+  $('#btnQuickSos').addEventListener('click', () => {
+    if (S.sosOn) { stopLead(); return; }
+    S.sosOn = true;
+    openLayer('sos');
+    runSos();
+  });
+
+  $('#btnTorch').addEventListener('click', () => {
+    if (S.leadMode === 'torch') { stopLead(); return; }
+    stopLead();
+    openLayer('torch');
+    S.leadMode = 'torch';
+    toast('常亮模式，点屏幕下方「停止」退出');
+  });
+
+  $('#btnStrobe').addEventListener('click', () => {
+    if (S.leadMode === 'strobe') { stopLead(); return; }
+    stopLead();
+    openLayer('strobe');
+    S.leadMode = 'strobe';
+    let on = true;
+    S.strobeTimer = setInterval(() => {
+      on = !on;
+      const layer = $('#flashLayer');
+      layer.style.background = on ? '#fff' : '#000';
+      if (on) vib(30);
+    }, 110);
+  });
+
+  $('#flashExit').addEventListener('click', stopLead);
+
+  /* ================= 相机闪光灯 ================= */
+  function updateLedUI() {
+    const btn = $('#btnLed');
+    if (!btn) return;
+    const chip = $('#ledChip');
+
+    if (!IN_APP) {
+      if (chip) { chip.textContent = '需装 App'; chip.className = 'chip'; }
+      btn.textContent = '相机闪光灯（装成 App 可用）';
+      btn.disabled = true; btn.style.opacity = '.55';
+      return;
+    }
+    if (!call('hasFlash')) {
+      if (chip) { chip.textContent = '无闪光灯'; chip.className = 'chip'; }
+      btn.textContent = '这台设备没有闪光灯';
+      btn.disabled = true; btn.style.opacity = '.55';
+      return;
+    }
+    if (chip) {
+      chip.textContent = S.ledOn ? '已点亮' : '就绪';
+      chip.className = 'chip ' + (S.ledOn ? 'ok' : '');
+    }
+    btn.textContent = S.ledOn ? '关闭闪光灯' : '打开相机闪光灯';
+    btn.className = S.ledOn ? 'btn ghost' : 'btn';
+  }
+
+  function toggleLed() {
+    if (!IN_APP) { toast('闪光灯要装成 App 才能用'); return; }
+    if (S.ledOn) {
+      call('torchOff');
+      S.ledOn = false;
+      updateLedUI();
+      return;
+    }
+    const r = call('torchOn');
+    if (r === 'ok') {
+      S.ledOn = true;
+      vib(30);
+    } else if (r === 'perm') {
+      toast('已申请相机权限，允许后再点一次');
+      return;
+    } else if (r === 'noflash') {
+      toast('这台设备没有闪光灯');
+      return;
+    } else {
+      toast('打不开闪光灯：' + r);
+      return;
+    }
+    updateLedUI();
+  }
+
+  if ($('#btnLed')) $('#btnLed').addEventListener('click', toggleLed);
+
+  // 原生授权回调
+  window.__torchPermGranted = function () {
+    if (!IN_APP) return;
+    const r = call('torchOn');
+    if (r === 'ok') {
+      S.ledOn = true;
+      updateLedUI();
+      toast('闪光灯已点亮');
+    }
+  };
+
+  /* ================= 屏幕常亮 / 锁屏坐标 ================= */
+  function syncSwitchUI() {
+    const sw = $('#swScreen'), sl = $('#swLock'), chip = $('#bgChip');
+    if (sw) sw.checked = !!S.screenOn;
+    if (sl) sl.checked = !!S.serviceOn;
+    if (chip) {
+      if (!IN_APP) { chip.textContent = '仅 App 可用'; chip.className = 'chip'; }
+      else if (S.serviceOn) { chip.textContent = '锁屏可见'; chip.className = 'chip ok'; }
+      else { chip.textContent = '未开启'; chip.className = 'chip'; }
+    }
+  }
+
+  const swScreen = $('#swScreen');
+  if (swScreen) swScreen.addEventListener('change', e => {
+    S.screenOn = e.target.checked;
+    store.set('screenOn', S.screenOn);
+    if (IN_APP) {
+      call('keepScreenOn', S.screenOn);
+    } else if (S.screenOn) {
+      toast('网页版不能强制常亮，请把系统自动锁屏时间调长');
+    }
+    syncSwitchUI();
+  });
+
+  const swLock = $('#swLock');
+  if (swLock) swLock.addEventListener('change', e => {
+    const on = e.target.checked;
+    if (!IN_APP) { toast('锁屏显示坐标要装成 App'); syncSwitchUI(); return; }
+
+    if (on) {
+      const r = call('beginTrack', !!S.tracking);
+      if (r !== 'ok') { toast('启动失败：' + r); syncSwitchUI(); return; }
+      store.set('lockCoords', true);
+      S.serviceOn = true;
+    } else {
+      store.set('lockCoords', false);
+      if (!S.tracking) {
+        call('endTrack');
+        S.serviceOn = false;
+      } else {
+        toast('轨迹还在记录，锁屏坐标继续显示');
+      }
+    }
+    setTimeout(pullNative, 400);
+    syncSwitchUI();
+  });
+
+  /* ================= 打开地图 / 复制坐标 ================= */
+  function copyCoords() {
+    if (S.lat === null) { toast('还没有坐标'); return; }
+    const txt = fmtCoord(S.lat, S.lon);
+    const fallback = () => {
+      const ta = document.createElement('textarea');
+      ta.value = txt;
+      ta.style.position = 'fixed';
+      ta.style.opacity = '0';
+      document.body.appendChild(ta);
+      ta.select();
+      let ok = false;
+      try { ok = document.execCommand('copy'); } catch (e) {}
+      ta.remove();
+      toast(ok ? '已复制：' + txt : '复制失败，长按坐标手动复制');
+    };
+    if (navigator.clipboard && navigator.clipboard.writeText) {
+      navigator.clipboard.writeText(txt).then(() => toast('已复制：' + txt), fallback);
+    } else {
+      fallback();
+    }
+  }
+
+  const btnCopyPos = $('#btnCopyPos');
+  if (btnCopyPos) btnCopyPos.addEventListener('click', copyCoords);
+
+  const btnOpenMap = $('#btnOpenMap');
+  if (btnOpenMap) btnOpenMap.addEventListener('click', () => {
+    if (S.lat === null) { toast('还没有坐标，先定位'); return; }
+    const g = wgs2gcj(S.lat, S.lon);
+    if (IN_APP) {
+      const r = call('openMap', g[0], g[1], '我的位置');
+      if (r === 'web') toast('没装高德，用浏览器打开');
+      else if (!r) toast('打不开地图应用');
+    } else {
+      window.open('https://uri.amap.com/marker?position=' + g[1] + ',' + g[0] +
+        '&name=' + encodeURIComponent('我的位置') + '&src=fieldkit&coordinate=gaode&callnative=1', '_blank');
+    }
+  });
+
+  /* ================= 求生计算器 ================= */
+  function calcWater() {
+    const w = parseFloat($('#inWeight').value) || 0;
+    const k = parseFloat($('#inAct').value) || 1;
+    const l = w * 0.035 * k;
+    $('#outWater').textContent = l.toFixed(1);
+  }
+
+  function calcTime() {
+    const d = parseFloat($('#inDist').value) || 0;
+    const climb = parseFloat($('#inClimb').value) || 0;
+    // Naismith 规则：平地 4.5 km/h，每爬升 450 m 追加 1 小时
+    const hours = d / 4.5 + climb / 450;
+    const h = Math.floor(hours);
+    const m = Math.round((hours - h) * 60);
+    $('#outTime').textContent = h > 0 ? `${h} 小时 ${m} 分` : `${m} 分`;
+    $('#outTimeNote').textContent = climb > 600 ? '（已按重装爬升折算，建议再 ×1.2 留余量）' : '';
+  }
+
+  $('#inWeight').addEventListener('input', calcWater);
+  $('#inAct').addEventListener('change', calcWater);
+  $('#inDist').addEventListener('input', calcTime);
+  $('#inClimb').addEventListener('input', calcTime);
+
+  /* ================= 清单 ================= */
+  function renderChecklist() {
+    const done = store.get('checked', {});
+    const box = $('#checkList');
+    box.innerHTML = CHECKLIST.map(item => `
+      <label class="check">
+        <input type="checkbox" data-id="${item.id}" ${done[item.id] ? 'checked' : ''}>
+        <span>${item.text}</span>
+      </label>`).join('');
+    $$('.check input', box).forEach(cb => cb.addEventListener('change', () => {
+      const d = store.get('checked', {});
+      if (cb.checked) d[cb.dataset.id] = 1; else delete d[cb.dataset.id];
+      store.set('checked', d);
+      updateCheckCount();
+    }));
+    updateCheckCount();
+  }
+
+  function updateCheckCount() {
+    const n = $$('#checkList input:checked').length;
+    $('#checkCount').textContent = n + ' / ' + CHECKLIST.length;
+    $('#checkCount').className = 'chip ' + (n === CHECKLIST.length ? 'ok' : '');
+  }
+
+  $('#btnResetCheck').addEventListener('click', () => {
+    store.set('checked', {});
+    renderChecklist();
+    toast('清单已重置');
+  });
+
+  /* ================= 摩斯表 ================= */
+  function renderMorse() {
+    const box = $('#morseTbl');
+    box.innerHTML = Object.keys(MORSE).map(k =>
+      `<div data-k="${k}">${k}<span>${MORSE[k]}</span></div>`
+    ).join('');
+    $$('div', box).forEach(el => el.addEventListener('click', () => playMorse(el.dataset.k)));
+  }
+
+  function playMorse(text) {
+    const seq = text.toUpperCase().split('').map(c => MORSE[c]).filter(Boolean);
+    if (!seq.length) return;
+    const unit = 110;
+    let t = 0;
+    seq.forEach(code => {
+      for (const sym of code) {
+        const dur = sym === '-' ? unit * 3 : unit;
+        setTimeout(() => { beep(760, dur); vib(dur); }, t);
+        t += dur + unit;
+      }
+      t += unit * 2;
+    });
+  }
+
+  /* ================= 启动 ================= */
+  function boot() {
+    buildCompassDial();
+    renderChecklist();
+    renderMorse();
+    calcWater();
+    calcTime();
+
+    // 装了 App：轨迹以原生服务为准，本地缓存里的旧数据作废，避免两边打架
+    if (IN_APP) {
+      S.track = [];
+      S.trackDist = 0;
+      S.maxAlt = null;
+      pullNative();
+    }
+    updateTrackStats();
+
+    // 用上次位置先算日照，避免空白
+    const last = store.get('lastPos', null);
+    if (last && last.lat && S.lat === null) {
+      S.lat = last.lat; S.lon = last.lon;
+      $('#coords').textContent = fmtCoord(last.lat, last.lon);
+      $('#sunChip').textContent = '按上次位置';
+      refreshSun();
+      S.lat = null; S.lon = null;   // 不当作当前位置
+    }
+
+    updateBackUI();
+    tickClock();
+    initPressure();
+    updateLedUI();
+    syncSwitchUI();
+
+    // 网络状态
+    const net = $('#netDot');
+    const syncNet = () => {
+      const online = navigator.onLine;
+      net.className = 'dot ' + (online ? 'on' : '');
+      net.innerHTML = '<i></i>' + (online ? '在线' : '离线');
+    };
+    syncNet();
+    window.addEventListener('online', syncNet);
+    window.addEventListener('offline', syncNet);
+
+    if (S.lock !== null) {
+      $('#lockChip').textContent = '已锁定';
+      $('#lockChip').className = 'chip ok';
+    }
+
+    if (IN_APP) {
+      // 恢复上次的常亮设置
+      if (S.screenOn) call('keepScreenOn', true);
+
+      // 服务在跑的时候定时把锁屏期间的点拉回来
+      setInterval(() => {
+        if (S.serviceOn) pullNative();
+      }, 4000);
+
+      // 从后台回到前台，立刻补一次
+      window.__nativeResume = function () {
+        pullNative();
+        if (typeof S.ledOn === 'boolean') {
+          const st = call('torchState');
+          S.ledOn = !!st;
+          updateLedUI();
+        }
+        syncSwitchUI();
+      };
+      document.addEventListener('visibilitychange', () => {
+        if (!document.hidden) window.__nativeResume();
+      });
+    }
+
+    window.addEventListener('resize', () => scheduleMap());
+    drawMap();
+
+    if (false) {
+      navigator.serviceWorker.register('sw.js').catch(() => {});
+    }
+
+    // 带 ?debug 打开时暴露内部函数，方便在浏览器里验证算法
+    if (location.search.indexOf('debug') >= 0) {
+      window.__fk = {
+        wgs2gcj, haversine, bearing, fmtCoord, sunTimes, drawMap,
+        state: S, map: MAP, pull: pullNative
+      };
+    }
+  }
+
+  boot();
+})();
+
+</script>
+</body>
+</html>

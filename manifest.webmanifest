@@ -1,0 +1,27 @@
+{
+  "name": "荒野手册 FieldKit",
+  "short_name": "荒野手册",
+  "description": "完全离线的户外生存工具：定位、罗盘、返程导航、生存知识库与求救信号。",
+  "lang": "zh-CN",
+  "start_url": "./index.html",
+  "scope": "./",
+  "display": "standalone",
+  "orientation": "portrait",
+  "background_color": "#0a0e0c",
+  "theme_color": "#0a0e0c",
+  "categories": ["navigation", "health", "utilities", "education"],
+  "icons": [
+    {
+      "src": "icon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any"
+    },
+    {
+      "src": "icon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "maskable"
+    }
+  ]
+}

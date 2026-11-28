@@ -1,0 +1,312 @@
+# 荒野手册 FieldKit
+
+一个**完全离线**的户外生存工具，装成安卓 App 用。核心只有两件事：**出事时知道怎么办**（44 条速查知识），**迷路时知道往哪走**（定位、罗盘、返程导航、离线示意图）。
+
+- 不联网、不注册、不上传任何数据，所有轨迹只留在你自己手机里
+- 安装包 98 KB，装完即用，没信号照样能查、能算、能导航
+- 安卓 7.0 及以上（minSdk 24），targetSdk 34
+
+> 内容为通用野外生存常识整理，仅作科普与应急参考，不构成医疗建议。真实险情请优先联系专业救援（中国大陆 110 / 119 / 120）。
+
+<p align="center">
+  <img src="docs/screenshots/01-back.png" width="24%" alt="返回页：返程距离、离线示意图、轨迹统计">
+  <img src="docs/screenshots/02-map-overview.png" width="24%" alt="离线示意图全览：起点、轨迹、当前位置">
+  <img src="docs/screenshots/03-tools.png" width="24%" alt="工具页：闪光灯、SOS、常亮开关">
+  <img src="docs/screenshots/04-light-theme.png" width="24%" alt="日间浅色主题">
+</p>
+
+<p align="center"><sub>返回页 · 离线示意图全览 · 工具页 · 日间浅色主题</sub></p>
+
+
+---
+
+## 一、功能
+
+### 五个页面
+
+| 页面 | 内容 |
+|---|---|
+| **现在** | 大时钟、GPS 坐标（度分格式）、海拔、精度、速度；日出日落时间与「距日落还有 X 小时」（天黑前变橙色警告）；气压趋势推测天气；迷路时的 STOP 四步 |
+| **罗盘** | 0–360° 刻度盘，16 方位中文名；可把当前朝向锁定为目标方位，走岔路时看偏差往哪边调；也能一键锁定「指向起点」 |
+| **返回** | 设起点后实时显示「556 米回到起点，起点在南 180°」，箭头随身体转动；离线示意图（轨迹 / 起点 / 当前位置 / 精度圈 / 比例尺 / 缩放拖拽 / 全览）；轨迹统计与 GPX 导出；后台记录开关 |
+| **知识** | 10 类 44 条速查：行前与心态 4、找水净水 5、生火 4、庇护所 3、求救信号 4、急救 7、辨方向 5、食物 4、看天 4、绳结 4。可搜索、可折叠 |
+| **工具** | SOS（三短三长三短，频闪 + 蜂鸣 + 震动）、真实闪光灯、常亮白屏 / 爆闪备用照明、求生计算器（按体重算饮水量、按 Naismith 规则算行程时间）、12 项出发清单、摩斯电码表（可点听） |
+
+### 四个原生能力（网页做不到的部分）
+
+| 能力 | 实现 |
+|---|---|
+| **真实闪光灯** | `CameraManager.setTorchMode` 控制后置 LED，走相机权限，不是拿白屏假装 |
+| **后台轨迹（锁屏也记）** | `TrackService` 前台服务（`foregroundServiceType=location`），独立取点、独立落盘，锁屏和息屏期间持续记录 |
+| **锁屏看坐标** | 常驻通知（`VISIBILITY_PUBLIC`），锁屏上显示 `N39°54.25′ E116°24.44′ · 12 点 · 0.55 km`，通知内可直接停止。另有「屏幕常亮」开关（`FLAG_KEEP_SCREEN_ON`） |
+| **地图跳转** | `androidamap://` 深链 → 系统 `geo:` → 高德网页，三级降级；跳转前把 WGS-84 换算成 GCJ-02 |
+
+---
+
+## 二、快速开始
+
+### 装到手机
+
+1. 把 `dist/荒野手册.apk` 发到手机（微信文件传输助手 / QQ / 数据线均可）
+2. 点开安装，允许「未知来源应用」这一次
+3. 首次打开授予**定位**权限；再授予**通知**权限，否则锁屏看不到坐标
+
+国内 ROM（小米 / 华为 / OPPO / vivo）建议再补两步，否则锁屏后轨迹可能停更：
+
+- 位置权限改为「**始终允许**」
+- 关闭本应用的**电池优化**
+
+### 网页版
+
+```bash
+# 方式一：本地服务（定位、罗盘可用）
+双击 启动本地服务.bat        # 或 python -m http.server 8321
+# 浏览器打开 http://localhost:8321
+
+# 方式二：单文件，双击即开（纯离线查阅）
+dist/荒野手册.html
+```
+
+⚠️ 直接双击 HTML 时浏览器判定为不安全上下文，**定位和罗盘会失效**，只能查知识、看工具。要用传感器必须走 `localhost` 或 `https://`。
+
+---
+
+## 三、架构
+
+```
+┌─────────────────────────────────────────────────┐
+│  WebView（界面 100% 是网页）                      │
+│  https://appassets.local/index.html              │
+│    app.js   逻辑 / 传感器 / 地图 / 算法           │
+│    data.js  知识库 44 条                          │
+│    styles.css  暗 / 日双主题                      │
+└───────────────┬─────────────────────────────────┘
+                │  window.AndroidBridge（17 个方法）
+┌───────────────┴─────────────────────────────────┐
+│  MainActivity                                     │
+│    · shouldInterceptRequest 拦截虚拟域名 → assets │
+│    · 权限申请（定位 / 相机 / 通知）                │
+│    · 返回键、震动、Toast、状态栏配色               │
+├───────────────────────────────────────────────────┤
+│  TrackService（前台服务，location 类型）           │
+│    · LocationManager 取点，锁屏不断               │
+│    · 轨迹写内部存储，是唯一数据真相               │
+│    · 常驻通知显示实时坐标                          │
+└───────────────────────────────────────────────────┘
+```
+
+### 为什么不用 `file://` 加载页面
+
+这是把网页装进 App 最常见的坑：WebView 用 `file://` 打开页面时，浏览器判定不是安全上下文，`navigator.geolocation` **直接失效**——App 能开，GPS 永远是「未定位」。
+
+本项目改为拦截虚拟域名 `https://appassets.local/*`，把 `assets/www/` 里的文件按 https 资源返回。页面拿到 https 源，定位和方向传感器才正常工作。
+
+### 为什么轨迹要放在原生层
+
+屏幕一锁，WebView 的定位回调就被系统掐断。唯一能在锁屏后继续拿 GPS 的是带 `location` 类型的前台服务。所以轨迹的**唯一真相在原生文件**里，网页每 4 秒调 `trackSince(n)` 把新点拉回来画，网页刷新、App 被系统杀掉重开都不丢。
+
+服务没在运行时，网页仍可通过静态方法 `peekStateJson()` 读到已落盘的轨迹，不会显示成「轨迹丢了」。
+
+### 坐标系
+
+手机 GPS 输出 WGS-84，高德 / 腾讯地图用 GCJ-02。直接丢过去在国内偏移 500–800 米（实测北京偏移 **555 米**）。跳转前先做 WGS-84 → GCJ-02 换算，只在国境范围内生效。
+
+---
+
+## 四、目录结构
+
+```
+fieldkit/
+├─ index.html                    界面骨架（5 个页面 + 底部导航）
+├─ styles.css                    样式，暗 / 日双主题
+├─ app.js                        全部逻辑，1587 行，零依赖
+├─ data.js                       知识库数据，44 条 / 10 类
+├─ icon.svg                      App 图标源文件
+├─ manifest.webmanifest          PWA 清单
+├─ sw.js                         Service Worker（仅网页版）
+├─ build.mjs                     打包单文件 HTML
+├─ test-v2.mjs                   网页层端到端测试（24 项断言）
+├─ 启动本地服务.bat               一键起 http.server 8321
+├─ .gitignore                    排除密钥、构建产物、工具链
+├─ docs/screenshots/             README 配图
+│
+├─ android/
+│  ├─ AndroidManifest.xml        11 项权限 + 服务声明 + queries
+│  ├─ build-apk.sh               手动构建链（aapt2→javac→d8→zipalign→apksigner）
+│  ├─ debug.keystore             本机首次构建自动生成，不入库
+│  ├─ src/com/fieldkit/app/
+│  │  ├─ MainActivity.java       原生外壳 + 桥接，582 行
+│  │  └─ TrackService.java       后台轨迹服务，544 行
+│  ├─ res/
+│  │  ├─ mipmap-*/ic_launcher.png   5 套密度图标
+│  │  ├─ drawable/ic_stat.xml       通知栏图标
+│  │  └─ values/                    主题、颜色、字符串
+│  └─ assets/www/                网页资源（由根目录同步而来）
+│
+└─ dist/
+   ├─ 荒野手册.apk                98 KB，可直接安装
+   └─ 荒野手册.html               111 KB，单文件离线版
+```
+
+---
+
+## 五、原生桥 API
+
+网页侧统一通过 `call(name, ...args)` 调用，任何异常都被吞掉，保证网页版照常运行。`typeof window.AndroidBridge !== 'undefined'` 即判定运行在 App 内。
+
+| 方法 | 返回 | 说明 |
+|---|---|---|
+| `platform()` | string | `"android"` |
+| `version()` | string | versionName |
+| `vibrate(ms)` | void | 原生震动，不依赖 `navigator.vibrate` |
+| `toast(text)` | void | 原生提示 |
+| `hasFlash()` | boolean | 设备是否有闪光灯 |
+| `torchOn()` | string | 开灯，返回错误信息（成功为空串） |
+| `torchOff()` | void | 关灯 |
+| `torchState()` | boolean | 当前是否亮着 |
+| `keepScreenOn(on)` | void | 屏幕常亮开关 |
+| `beginTrack(record)` | string | 启动前台服务；`record=false` 时只显示坐标不记轨迹 |
+| `endTrack()` | void | 停止服务 |
+| `trackState()` | JSON string | 服务状态 + 最新坐标 + 点数 / 距离 / 最高海拔 |
+| `trackSince(from)` | JSON array | 第 `from` 个点之后的轨迹点 `[[lat,lon,alt,t],…]` |
+| `clearTrack()` | void | 清空轨迹（保留起点） |
+| `setRecording(rec)` | void | 切换「记轨迹 / 只显示坐标」 |
+| `exportGpx(content, name)` | string | 写 GPX 到系统下载目录（API 29+ 走 MediaStore），返回落地路径或错误 |
+| `openMap(lat, lon, name)` | string | 跳地图，内部完成 WGS→GCJ 换算与三级降级 |
+
+JSON 返回的字段名与网页状态对象对齐，避免二次映射出错。
+
+---
+
+## 六、构建
+
+### 环境
+
+- JDK 17
+- Android SDK：`platforms;android-34`、`build-tools;34.0.0`、`platform-tools`
+- Python 3（构建脚本用它把 dex 与 assets 写入 APK）
+
+工具链位置可用环境变量指定，脚本会做存在性检查并在缺失时给出提示：
+
+| 变量 | 作用 | 默认 |
+|---|---|---|
+| `FIELDKIT_TOOLS` | 工具链根目录（内含 `jdk-17.0.2/` 与 `sdk/`） | 仓库上两级的 `.tools/` |
+| `ANDROID_SDK_ROOT` / `ANDROID_HOME` | 单独指定 SDK | `$FIELDKIT_TOOLS/sdk` |
+| `JAVA_HOME` | 单独指定 JDK | `$FIELDKIT_TOOLS/jdk-17.0.2` |
+
+脚本按平台自动选择可执行文件后缀（Windows 走 `.exe` / `.bat`，Linux 与 macOS 不带），Windows / macOS / Linux 均可构建。
+
+没走 Gradle（要拉一堆 Maven 依赖，网络不可控），而是用 `aapt2 → javac → d8 → zipalign → apksigner` 手动串起来，全程只依赖 JDK 和 build-tools。
+
+### 打包 APK
+
+```bash
+# 1. 同步网页资源到 assets（改了 index.html / app.js / data.js / styles.css 必须做）
+cp index.html styles.css app.js data.js icon.svg manifest.webmanifest android/assets/www/
+
+# 2. 构建
+cd android && bash build-apk.sh
+# 产物：../dist/荒野手册.apk
+```
+
+改版本号在 `android/build-apk.sh` 的 `--version-code` / `--version-name`。
+
+### 打包单文件 HTML
+
+```bash
+node build.mjs     # 产物：dist/荒野手册.html
+```
+
+### 跑测试
+
+```bash
+python -m http.server 8321        # 先起本地服务
+node test-v2.mjs                  # 24 项断言 + 截图到 shots-v2/
+```
+
+测试通过 CDP 注入假的 `AndroidBridge`（带模拟轨迹数组），验证「原生记了 12 个点 → 网页补齐 → 地图画出 → 距离 / 返程方位正确 → 导出 GPX → 跳转用 GCJ 坐标」，并检查浅色主题重绘与零横向溢出。
+
+---
+
+## 七、验证状态
+
+### 已验证
+
+- **网页层 24 项断言全过**：定位链路、轨迹补齐、地图绘制、全览缩放、坐标换算、开关状态、主题重绘、零 JS 异常、零横向溢出
+- **日出日落算法** 对表 5 地：北京 07:13 / 16:51、广州 06:49 / 17:40、赤道、特罗姆瑟（正确判定极夜），与中国气象台误差 1–2 分钟
+- **定位全流程**：模拟 GPS 向北移动 550 米，显示「556 米 / 起点在南 180°」，与 haversine 计算一致
+- **APK 静态校验**：权限清单 11 项、`foregroundServiceType=0x8`（location）、dex 内含 `TrackService` / `setTorchMode` / `MediaStore` / `peekStateJson`、`<queries>` 声明、启动入口与图标正确、v2 + v3 签名验证通过、APK 内资源与源码逐字节一致
+
+### 未验证
+
+**没有在真机或模拟器上运行过。** 本机虚拟化固件开启但 hypervisor 未启动，跑模拟器需改系统设置并重启电脑。
+
+因此若安装后打开是白屏，**最可能是资源拦截那一段的问题，不是内容问题**。排查顺序：
+
+1. 确认 `assets/www/` 里六个文件都在（`aapt2 link` 不打包 assets，靠脚本追加，漏了必然白屏）
+2. 用 `adb logcat | grep -i fieldkit` 看异常
+3. 反馈现象，可加一层可见错误提示把真实原因打印到页面上
+
+---
+
+## 八、踩过的坑（改代码前先读）
+
+| 坑 | 现象 | 处理 |
+|---|---|---|
+| `aapt2 link` 不打包 `assets/` | APK 只有 45 KB，装上是白屏 | 构建脚本末尾手动把 assets 追加进 zip |
+| `.replace()` 替换串里 `$$` 是转义 | 单文件版把 `const $$ = …` 改成 `const $ = …`，报重复声明，整页白屏 | `build.mjs` 改用函数式替换，并对占位符缺失、残留外链做硬校验 |
+| WebView 里 `a[download]` + blob 静默失败 | GPX 导出从来没成功过 | 改走原生 `MediaStore` 写入系统下载目录 |
+| `file://` 不是安全上下文 | 定位 / 罗盘永远不可用 | 拦截 `https://appassets.local/*` 注入资源 |
+| Android 11 包可见性 | 装了高德却跳浏览器 | Manifest 加 `<queries>` 声明 amap 包名与 scheme |
+| 普通 App 不能画锁屏 | —— | 用 `VISIBILITY_PUBLIC` 常驻通知在锁屏展示坐标，这是合规且唯一可行的做法 |
+| 二进制资源按 utf-8 文本返回 | 图片 / 字体可能损坏 | `WebResourceResponse` 对二进制资源传 `null` 编码 |
+
+---
+
+## 九、已知限制
+
+- **没有离线街道图瓦片**。地图是本机坐标直接画的示意图（轨迹、距离、方位、比例尺），能判断走了多远、偏了多少，但看不到街道。要看街道必须跳高德，需联网。
+- **锁屏只能显示通知，不是壁纸级常驻**。要往锁屏上一直画东西需要系统级权限，普通应用做不到。
+- **后台续航**。前台服务持续取点会明显耗电，长线徒步建议配充电宝；目前无低功耗策略（见下）。
+- **没有真机验证**（见第七节）。
+- **知识库为通用常识整理**，不针对特定地区物种与法规，采食类内容请以当地实际为准。
+
+---
+
+## 十、后续可做
+
+1. **低功耗记录策略**：移动超过 50 米才唤醒定位，省一半电
+2. **离线瓦片地图**：MBTiles 预下载一个省，几十到几百 MB，才是真正意义的离线街道图
+3. **收藏点**：水源、避难所、营地标记，带备注和距离
+4. **轨迹回放与海拔剖面图**
+5. **多语言**：目前全中文
+
+---
+
+## 十一、来源与致谢
+
+界面与功能设计参考了两个开源项目，**代码与文案全部重写，未复制其源码**：
+
+- [hehuaqitom/survival-guide](https://github.com/hehuaqitom/survival-guide) — 离线单文件、暗色风格、知识分类的组织方式
+- [kylecorry31/Trail-Sense](https://github.com/kylecorry31/Trail-Sense) — 「用手机传感器算出救命信息」的产品思路（返程导航、日照倒计时、气压推测天气）
+
+原仓库中的「武器大全」板块未采用。
+
+---
+
+## 十二、签名
+
+**仓库不包含签名密钥。** `android/debug.keystore` 已在 `.gitignore` 中排除——把私钥推到公开仓库等于允许任何人签发可覆盖安装的伪造版本。
+
+首次执行 `build-apk.sh` 时会自动生成本地证书：
+
+```
+别名：fieldkit
+密码：android / android（store 与 key 相同，脚本内固定）
+签名方案：v1 + v2 + v3（Android 7 以上均可安装）
+```
+
+注意两点：
+
+1. **换机器构建会得到不同证书。** 覆盖安装前必须先卸载旧版，本地轨迹数据会一并清空。要长期维护同一个 App，请自己备份 `debug.keystore`。
+2. 这是**调试证书**，不能上架应用商店。正式分发请生成正式密钥并替换脚本里的 `KS` 路径与口令，同时把 `debug.keystore` 从 `.gitignore` 之外的备份位置妥善保存。
