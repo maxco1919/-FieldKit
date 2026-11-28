@@ -1,12 +1,12 @@
 # 荒野手册 FieldKit
 
-一个**完全离线**的户外生存工具，装成安卓 App 用。核心只有两件事：**出事时知道怎么办**（44 条速查知识），**迷路时知道往哪走**（定位、罗盘、返程导航、离线示意图）。
+一个**完全离线**的户外生存工具，装成安卓 App 用。核心只有两件事：**出事时知道怎么办**（44 条速查知识），**迷路时知道往哪走**（定位、罗盘、返程导航、离线地图）。
 
 - 不联网、不注册、不上传任何数据，所有轨迹只留在你自己手机里
-- 安装包 98 KB，装完即用，没信号照样能查、能算、能导航
+- 安装包 117 KB，装完即用，没信号照样能查、能算、能导航
 - 安卓 7.0 及以上（minSdk 24），targetSdk 34
 
-**[⬇ 下载最新版 APK](https://github.com/maxco1919/-FieldKit/releases/latest)** · 当前版本 [v2.1](https://github.com/maxco1919/-FieldKit/releases/tag/v2.1) · 100 KB
+**[⬇ 下载最新版 APK](https://github.com/maxco1919/-FieldKit/releases/latest)** · 当前版本 [v2.2](https://github.com/maxco1919/-FieldKit/releases/tag/v2.2) · 117 KB
 
 > 内容为通用野外生存常识整理，仅作科普与应急参考，不构成医疗建议。真实险情请优先联系专业救援（中国大陆 110 / 119 / 120）。
 
@@ -30,11 +30,11 @@
 |---|---|
 | **现在** | 大时钟、GPS 坐标（度分格式）、海拔、精度、速度；日出日落时间与「距日落还有 X 小时」（天黑前变橙色警告）；气压趋势推测天气；迷路时的 STOP 四步 |
 | **罗盘** | 0–360° 刻度盘，16 方位中文名；可把当前朝向锁定为目标方位，走岔路时看偏差往哪边调；也能一键锁定「指向起点」 |
-| **返回** | 设起点后实时显示「556 米回到起点，起点在南 180°」，箭头随身体转动；离线示意图（轨迹 / 起点 / 当前位置 / 精度圈 / 比例尺 / 缩放拖拽 / 全览）；轨迹统计与 GPX 导出；后台记录开关 |
+| **返回** | 设起点后实时显示「556 米回到起点，起点在南 180°」，箭头随身体转动；离线示意图（轨迹 / 起点 / 当前位置 / 精度圈 / 比例尺 / 缩放拖拽 / 全览）；**离线地图包下载（MBTiles）**；轨迹统计与 GPX 导出；后台记录开关 |
 | **知识** | 10 类 44 条速查：行前与心态 4、找水净水 5、生火 4、庇护所 3、求救信号 4、急救 7、辨方向 5、食物 4、看天 4、绳结 4。可搜索、可折叠 |
 | **工具** | SOS（三短三长三短，频闪 + 蜂鸣 + 震动）、真实闪光灯、常亮白屏 / 爆闪备用照明、求生计算器（按体重算饮水量、按 Naismith 规则算行程时间）、12 项出发清单、摩斯电码表（可点听） |
 
-### 四个原生能力（网页做不到的部分）
+### 五个原生能力（网页做不到的部分）
 
 | 能力 | 实现 |
 |---|---|
@@ -42,6 +42,7 @@
 | **后台轨迹（锁屏也记）** | `TrackService` 前台服务（`foregroundServiceType=location`），独立取点、独立落盘，锁屏和息屏期间持续记录 |
 | **锁屏看坐标** | 常驻通知（`VISIBILITY_PUBLIC`），锁屏上显示 `N39°54.25′ E116°24.44′ · 12 点 · 0.55 km`，通知内可直接停止。另有「屏幕常亮」开关（`FLAG_KEEP_SCREEN_ON`） |
 | **地图跳转** | `androidamap://` 深链 → 系统 `geo:` → 高德网页，三级降级；跳转前把 WGS-84 换算成 GCJ-02 |
+| **离线地图包（MBTiles）** | 出发前按「圆心 + 半径 + 缩放级别」把瓦片下到手机，落成标准 `.mbtiles` 文件（SQLite）。3 路并发下载、单写线程批量事务、可随时停止、跑完自检。见[第三节](#mbtiles-离线包v22) |
 
 ---
 
@@ -83,7 +84,7 @@ dist/荒野手册.html
 │    data.js  知识库 44 条                          │
 │    styles.css  暗 / 日双主题                      │
 └───────────────┬─────────────────────────────────┘
-                │  window.AndroidBridge（17 个方法）
+                │  window.AndroidBridge（25 个方法）
 ┌───────────────┴─────────────────────────────────┐
 │  MainActivity                                     │
 │    · shouldInterceptRequest 拦截虚拟域名 → assets │
@@ -94,6 +95,11 @@ dist/荒野手册.html
 │    · LocationManager 取点，锁屏不断               │
 │    · 轨迹写内部存储，是唯一数据真相               │
 │    · 常驻通知显示实时坐标                          │
+├───────────────────────────────────────────────────┤
+│  TileDownloader（后台线程组，v2.2）                │
+│    · 3 个下载线程 → 有界队列 → 1 个写库线程        │
+│    · 每 50 张一个事务，落成标准 .mbtiles           │
+│    · 完成后用只读方式重新打开自检                  │
 └───────────────────────────────────────────────────┘
 ```
 
@@ -137,6 +143,29 @@ v2.0 的定位请求是 `1000ms / 0m`——**每秒一次，无论走没走**。
 
 决策逻辑抽在 `TrackPolicy` 里，不 import 任何 Android 类，因此可以用纯 JDK 跑单元测试，不必为验证几条阈值去开模拟器。当前采样档位会显示在「返回」页本段行程卡片上（`省电 · 静止` / `标准 · 徒步` / `高精度 · 移动`），也写进锁屏通知，用户能看出现在是不是在省电。
 
+### MBTiles 离线包（v2.2）
+
+**为什么是 MBTiles**：它就是一个按固定表结构组织的 SQLite 文件，一个包 = 一个文件。比起一堆散落的 `{z}/{x}/{y}.png`，好管理、好备份、好删，而且 QGIS、MapTiler 这类工具都能直接读。
+
+**怎么用**：在「返回」页的离线地图包卡片里选半径（3 / 5 / 10 km）和级别（粗略 z12–14 / 推荐 z13–16 / 精细 z14–17），先看清楚「多少张、多大、多久」，再点下载。圆心取当前定位；没定位就用已设起点，再退到上次位置。
+
+北京城区 5 km 半径、z13–16 的实际量级：z13 约 28 张、z14 约 110 张、z15 约 274 张，合计 **412 张 / 7 MB**；10 km 半径约 4 倍。单包上限 12000 张，超了直接禁用按钮，不会让你误点出一个几百 MB 的任务。
+
+**三个关键设计**：
+
+1. **瓦片数学只写一遍。** `TileMath.java` 管 lon/lat↔瓦片、TMS 翻转、张数统计、体积估算，纯 JDK 不依赖 Android。网页端不重复实现，只调 `tilePlan()` 拿结果——两边算出不同张数是最容易犯也最难查的错。
+2. **单写线程 + 批量事务。** `SQLiteDatabase` 的事务是数据库级的，多个线程各自 `beginTransaction` 会直接抛异常；而逐条 insert 每条都要 fsync，一万张能慢到几分钟。所以 3 个下载线程只负责拉字节塞进 192 容量的有界队列，1 个写线程消费、每 50 张提交一次。
+3. **写完必须自检。** 任务结束时用标准 READONLY 方式把文件重新打开一遍，确认表结构和瓦片真的读得出来，结果放进 `tileState().verify`。**"下载完成但文件是坏的"比下载失败更糟**——用户会以为有地图，进山才发现打不开。
+
+**关于瓦片源**：默认是 `tile.openstreetmap.org`，由志愿者出资维护，官方政策**明确禁止批量下载**。这个功能面向的是「一个山头、几公里」的小范围（几百张），不是拿来扒一个省。要下大片区域请自备瓦片源（卡片里的「高级」可改 URL 模板，支持 `{z}` `{x}` `{y}` `{-y}`）。`metadata.attribution` 会按源自动写版权，这是规范要求。
+
+**在电脑上验包**：`tools/mbtiles-check.py` 是只读检查器，能查表结构、必填 metadata、TMS 行号范围、瓦片魔数、重复索引。手机的包在 `Android/data/com.fieldkit.app/files/tiles/`，拷出来直接跑。
+
+<p align="center">
+  <img src="docs/screenshots/05-offline.png" width="300" alt="离线地图包卡片：半径与级别选择、预估张数与体积、下载进度、已下载包列表">
+</p>
+<p align="center"><sub>选范围 → 看预估 → 下载 → 包列表（这张是测试环境下的模拟数据）</sub></p>
+
 ---
 
 ## 四、目录结构
@@ -145,16 +174,19 @@ v2.0 的定位请求是 `1000ms / 0m`——**每秒一次，无论走没走**。
 fieldkit/
 ├─ index.html                    界面骨架（5 个页面 + 底部导航）
 ├─ styles.css                    样式，暗 / 日双主题
-├─ app.js                        全部逻辑，1587 行，零依赖
+├─ app.js                        全部逻辑，1902 行，零依赖
 ├─ data.js                       知识库数据，44 条 / 10 类
 ├─ icon.svg                      App 图标源文件
 ├─ manifest.webmanifest          PWA 清单
 ├─ sw.js                         Service Worker（仅网页版）
 ├─ build.mjs                     打包单文件 HTML
-├─ test-v2.mjs                   网页层端到端测试（24 项断言）
+├─ test-v2.mjs                   网页层端到端测试（39 项断言）
 ├─ 启动本地服务.bat               一键起 http.server 8321
 ├─ .gitignore                    排除密钥、构建产物、工具链
 ├─ docs/screenshots/             README 配图
+├─ tools/
+│  ├─ mbtiles-check.py           离线包规范检查器（只读，可查任意 .mbtiles）
+│  └─ verify-schema.py           把 TileSchema.java 的 SQL 在真实 SQLite 上跑一遍
 │
 ├─ android/
 │  ├─ AndroidManifest.xml        11 项权限 + 服务声明 + queries
@@ -164,8 +196,14 @@ fieldkit/
 │  ├─ src/com/fieldkit/app/
 │  │  ├─ MainActivity.java       原生外壳 + 桥接
 │  │  ├─ TrackService.java       后台轨迹服务（前台服务 + 通知）
-│  │  └─ TrackPolicy.java        采样策略，纯逻辑、不依赖 Android，可单测
-│  ├─ test/TrackPolicyTest.java  策略单元测试，24 项断言，纯 JDK 运行
+│  │  ├─ TrackPolicy.java        采样策略，纯逻辑、不依赖 Android，可单测
+│  │  ├─ TileMath.java           瓦片坐标数学，纯逻辑、不依赖 Android，可单测
+│  │  ├─ TileSchema.java         MBTiles 的全部 SQL（独立成类，便于在 PC 上验证）
+│  │  ├─ TileStore.java          MBTiles 读写（SQLite + 预编译语句 + 批量事务）
+│  │  └─ TileDownloader.java     离线包下载：3 下载线程 + 1 写库线程 + 自检
+│  ├─ test/
+│  │  ├─ TrackPolicyTest.java    策略单元测试，24 项断言，纯 JDK 运行
+│  │  └─ TileMathTest.java       瓦片数学单元测试，44 项断言，纯 JDK 运行
 │  ├─ res/
 │  │  ├─ mipmap-*/ic_launcher.png   5 套密度图标
 │  │  ├─ drawable/ic_stat.xml       通知栏图标
@@ -173,8 +211,8 @@ fieldkit/
 │  └─ assets/www/                网页资源（由根目录同步而来）
 │
 └─ dist/
-   ├─ 荒野手册.apk                100 KB，可直接安装
-   └─ 荒野手册.html               111 KB，单文件离线版
+   ├─ 荒野手册.apk                117 KB，可直接安装
+   └─ 荒野手册.html               129 KB，单文件离线版
 ```
 
 ---
@@ -202,8 +240,16 @@ fieldkit/
 | `setRecording(rec)` | void | 切换「记轨迹 / 只显示坐标」 |
 | `exportGpx(content, name)` | string | 写 GPX 到系统下载目录（API 29+ 走 MediaStore），返回落地路径或错误 |
 | `openMap(lat, lon, name)` | string | 跳地图，内部完成 WGS→GCJ 换算与三级降级 |
+| `tilePlan(lat, lon, km, zMin, zMax)` | JSON | 预估一笔下载：bbox、张数、体积、耗时、每级明细、是否超上限 |
+| `tileStart(lat, lon, km, zMin, zMax, title, url)` | string | 启动下载，返回 `ok` / `busy` / `too_many` / `bad_url` / `empty` |
+| `tileState()` | JSON | 任务状态：`state` `total` `done` `failed` `missing` `bytes` `elapsed` `verify` `msg` |
+| `tileCancel()` | void | 停止下载（已写入的瓦片保留） |
+| `tilePacks()` | JSON array | 本机所有包：名称、张数、级别、体积、时间、是否可读 |
+| `tileDelete(name)` | string | 删除一个包 |
+| `tileProbe(name, z, x, y)` | boolean | 抽查某张瓦片是否存在 |
+| `tileInfo()` | JSON | 包目录路径与占用空间 |
 
-JSON 返回的字段名与网页状态对象对齐，避免二次映射出错。
+JSON 返回的字段名与网页状态对象对齐，避免二次映射出错。瓦片下载采用**轮询**而不是回调推送：用户切到后台、Activity 被回收时下载仍在继续，回到前台只需重新拉一次 `tileState()`。
 
 ---
 
@@ -241,21 +287,43 @@ cd android && bash build-apk.sh
 **改版本号只改 `android/version.txt`**，第一行 `versionCode`，第二行 `versionName`：
 
 ```
-3
-2.1
+4
+2.2
 ```
 
 脚本会读出来注入 `aapt2`，并且 `AndroidManifest.xml` 里**故意不写** versionCode / versionName。原因见踩坑表——`aapt2` 的注入参数不会覆盖 manifest 里的显式声明，两边各写一份必然对不上，v2.1 构建时就踩过这个坑（改了脚本，APK 里仍是旧版本号）。
 
-### 跑策略单元测试
+### 跑纯逻辑单元测试
 
-采样决策逻辑在 `TrackPolicy` 里，不依赖 Android，可以用纯 JDK 直接跑：
+`TrackPolicy`（采样策略）和 `TileMath`（瓦片坐标）都不依赖 Android，可以用纯 JDK 直接跑，不需要模拟器：
 
 ```bash
 cd android
+
+# 采样策略：24 项
 javac -encoding UTF-8 -d /tmp/tpt src/com/fieldkit/app/TrackPolicy.java test/TrackPolicyTest.java
 java -Dfile.encoding=UTF-8 -cp /tmp/tpt com.fieldkit.app.TrackPolicyTest
-# 通过 24 项，失败 0 项
+
+# 瓦片数学：44 项（含天安门 z12/z14/z16 的索引对表、TMS 翻转往返、任务展开无重无漏）
+javac -encoding UTF-8 -d /tmp/tmt src/com/fieldkit/app/TileMath.java test/TileMathTest.java
+java -Dfile.encoding=UTF-8 -cp /tmp/tmt com.fieldkit.app.TileMathTest
+```
+
+### 验证 MBTiles 的 SQL
+
+SQL 打错一个列名，编译期绝对发现不了，要等用户下完几千张瓦片、写库那一刻才炸。所以 `TileSchema` 被独立成一个纯 Java 类，脚本会直接从源码里抠出字符串，在真 SQLite 上跑：
+
+```bash
+python tools/verify-schema.py
+# 18 项：建表、列名顺序、参数绑定、TMS 翻转方向、唯一索引去重、metadata 往返
+# 最后交给 mbtiles-check.py 判定规范合规
+```
+
+`tools/mbtiles-check.py` 也可以单独用来查任意 `.mbtiles`：
+
+```bash
+python tools/mbtiles-check.py 某个包.mbtiles           # 文本报告
+python tools/mbtiles-check.py --selftest               # 自检检查器本身
 ```
 
 ### 打包单文件 HTML
@@ -268,10 +336,10 @@ node build.mjs     # 产物：dist/荒野手册.html
 
 ```bash
 python -m http.server 8321        # 先起本地服务
-node test-v2.mjs                  # 24 项断言 + 截图到 shots-v2/
+node test-v2.mjs                  # 39 项断言 + 截图到 shots-v2/
 ```
 
-测试通过 CDP 注入假的 `AndroidBridge`（带模拟轨迹数组），验证「原生记了 12 个点 → 网页补齐 → 地图画出 → 距离 / 返程方位正确 → 导出 GPX → 跳转用 GCJ 坐标」，并检查浅色主题重绘与零横向溢出。
+测试通过 CDP 注入假的 `AndroidBridge`（带模拟轨迹数组和假的瓦片包状态），验证「原生记了 12 个点 → 网页补齐 → 地图画出 → 距离 / 返程方位正确 → 导出 GPX → 跳转用 GCJ 坐标 → 离线包预估/超限拦截/进度 50%/完成列表/删除」，并检查浅色主题重绘与零横向溢出。
 
 ---
 
@@ -279,15 +347,19 @@ node test-v2.mjs                  # 24 项断言 + 截图到 shots-v2/
 
 ### 已验证
 
-- **网页层 26 项断言全过**：定位链路、轨迹补齐、地图绘制、全览缩放、坐标换算、开关状态、采样档位显示、主题重绘、零 JS 异常、零横向溢出
+- **网页层 39 项断言全过**：定位链路、轨迹补齐、地图绘制、全览缩放、坐标换算、开关状态、采样档位显示、离线包预估与超限拦截、下载进度、完成列表与删除、主题重绘、零 JS 异常、零横向溢出
 - **采样策略 24 项单测全过**（纯 JDK，无需模拟器）：间隔单调性、静止档距离阈值为 0、档位决策、驻留期滞回、静止恢复立即响应、各档位记点条件
+- **瓦片数学 44 项单测全过**（纯 JDK）：天安门 z12/z14/z16 索引对表（参考值由独立 Python 实现算出）、极点与 ±180° 钳制、TMS 翻转往返、bbox 的 cos 修正、任务线性展开无重无漏、超界返回 null
+- **MBTiles SQL 18 项全过**：把 `TileSchema.java` 的语句抠出来在真 SQLite 上建表、绑参、读回；`tile_row` 落库值确实是 10175（= 16383−6208，翻转方向正确），用未翻转的 y 查不到，重复写入是替换而非追加，最后交 `mbtiles-check.py` 判定合规
 - **日出日落算法** 对表 5 地：北京 07:13 / 16:51、广州 06:49 / 17:40、赤道、特罗姆瑟（正确判定极夜），与中国气象台误差 1–2 分钟
 - **定位全流程**：模拟 GPS 向北移动 550 米，显示「556 米 / 起点在南 180°」，与 haversine 计算一致
-- **APK 静态校验**：权限清单 11 项、`foregroundServiceType=0x8`（location）、dex 内含 `TrackService` / `TrackPolicy` / `setTorchMode` / `MediaStore` / `peekStateJson`、`<queries>` 声明、启动入口与图标正确、版本号注入正确（`versionCode=3` / `versionName=2.1`）、v2 + v3 签名验证通过、APK 内资源与源码逐字节一致
+- **APK 静态校验**：权限清单 11 项、`foregroundServiceType=0x8`（location）、dex 内含 `TrackService` / `TrackPolicy` / `TileDownloader` / `TileStore` / 8 个 `tile*` 桥接方法 / `setTorchMode` / `MediaStore`、`<queries>` 声明、启动入口与图标正确、版本号注入正确（`versionCode=4` / `versionName=2.2`）、v2 + v3 签名验证通过、APK 内资源与源码逐字节一致
 
 ### 未验证
 
 **没有在真机或模拟器上运行过。** 本机虚拟化固件开启但 hypervisor 未启动，跑模拟器需改系统设置并重启电脑。
+
+**离线包下载链路也没有真机跑过**，具体未验证：手机网络下能否真正从瓦片源拿到图、`SQLiteDatabase` 批量事务在真实 eMMC 上的写入速度、1080p 下 400 张瓦片实际耗时。本机到 `tile.openstreetmap.org` 直连超时（无外网），连一张真实瓦片都没能取到；格式与 SQL 的正确性靠 `verify-schema.py` 在 PC 的 SQLite 上兜住。
 
 因此若安装后打开是白屏，**最可能是资源拦截那一段的问题，不是内容问题**。排查顺序：
 
@@ -311,12 +383,18 @@ node test-v2.mjs                  # 24 项断言 + 截图到 shots-v2/
 | `aapt2` 的版本注入参数不覆盖 manifest 显式声明 | 改了脚本里的 `--version-code 3`，构建出来的 APK 仍是 2.0 | manifest 里**不写** versionCode / versionName，版本号只留 `version.txt` 一处 |
 | XML 注释里写了 `--` | `aapt2` 报 `not well-formed`，构建直接失败 | XML 注释中 `--` 非法，把参数名改写掉 |
 | 自适应采样的静止档把距离阈值设大 | 静止后不再产生回调 → 永远发现不了重新移动，卡在省电档 | 静止档 `minDistance = 0`，用时间保底心跳；这条有单测守着 |
+| `SQLiteDatabase` 的事务是**数据库级**的 | 多个下载线程各自 `beginTransaction()` 直接抛 `IllegalStateException` | 下载线程只拉字节入队，单独一个写线程消费并批量提交 |
+| MBTiles 的 `tile_row` 是 **TMS**，不是 XYZ | 包能生成、能打开，但地图上下颠倒 / 位置全错，很难一眼看出 | `TileMath.yToTms(y,z) = 2^z−1−y`，落库前统一翻转；`verify-schema.py` 断言落库值必须是 10175 |
+| 逐条 `insert` 每张都 fsync | 一万张要几分钟，用户以为卡死 | 批量事务（50 张一次）+ `SQLiteStatement` 预编译复用 + `synchronous=NORMAL` |
+| 类选择器会盖掉 `[hidden]` | 用 `hidden` 属性藏按钮，结果 `display:grid` 让它照样显示 | 全局加 `[hidden]{display:none!important}` |
+| `.btnrow` 固定两列 | 藏掉一个按钮后，剩下的那个只占半行，看着像布局错 | 改 `grid-auto-flow:column` + `auto-columns:1fr`，剩一个就自动占满 |
 
 ---
 
 ## 九、已知限制
 
-- **没有离线街道图瓦片**。地图是本机坐标直接画的示意图（轨迹、距离、方位、比例尺），能判断走了多远、偏了多少，但看不到街道。要看街道必须跳高德，需联网。
+- **离线包已经能下，但还不能画**。v2.2 做的是「预下载」这一半：瓦片落成了标准 MBTiles 文件，可以用 `tools/mbtiles-check.py` 验，也能拷到 QGIS 里打开。但 App 内的地图**仍在用本机坐标画示意图**，还没有瓦片渲染器——这一步是下一步。所以在 App 里看街道，暂时仍要跳高德（需联网）。
+- **单包上限 12000 张**。按 18 KB/张估，约 200 MB。要更大范围请分多个包下（每个包一个圆心）。
 - **锁屏只能显示通知，不是壁纸级常驻**。要往锁屏上一直画东西需要系统级权限，普通应用做不到。
 - **后台续航**。v2.1 起按移动状态自动分档采样（静止 60 秒一次、徒步 20 秒一次），比 v2.0 的每秒采样省得多，但**没有真机实测数据**，长线徒步仍建议配充电宝。锁定静止档后，最快也要一分钟才能发现你重新出发。
 - **没有真机验证**（见第七节）。
@@ -326,7 +404,7 @@ node test-v2.mjs                  # 24 项断言 + 截图到 shots-v2/
 
 ## 十、后续可做
 
-1. **离线瓦片地图**：MBTiles 预下载一个省，几十到几百 MB，才是真正意义的离线街道图
+1. **瓦片渲染器**：把已下载的 MBTiles 接进地图画布——按当前 zoom 算出可视瓦片，从原生取图贴上去。预下载（v2.2）已经把数据准备好了，缺的是渲染这一层
 2. **收藏点**：水源、避难所、营地标记，带备注和距离
 3. **轨迹回放与海拔剖面图**
 4. **多语言**：目前全中文

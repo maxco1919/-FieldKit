@@ -141,6 +141,7 @@ public class MainActivity extends Activity {
 
         requestLocationPermission();
         requestNotificationPermission();
+        TileDownloader.get().init(getApplicationContext());
         web.loadUrl(START_URL);
     }
 
@@ -578,5 +579,93 @@ public class MainActivity extends Activity {
             // 必须显式指定外部类，否则会递归调用自己
             return MainActivity.this.openMap(lat, lon, name);
         }
+
+        /* ---- 离线瓦片包（MBTiles） ---- */
+
+        /**
+         * 预估一笔下载：给定中心点、半径、级别区间，返回 bbox、张数、体积、耗时。
+         * 网页端不重复实现瓦片数学——只认这里返回的数字，两边不会漂移。
+         */
+        @JavascriptInterface
+        public String tilePlan(double lat, double lon, double radiusKm, int zMin, int zMax) {
+            if (zMin < 0) zMin = 0;
+            if (zMax > 20) zMax = 20;
+            if (zMax < zMin) { int t = zMin; zMin = zMax; zMax = t; }
+
+            double[] b = TileMath.bboxAround(lat, lon, radiusKm);
+            int[][] segs = TileMath.segments(b[0], b[1], b[2], b[3], zMin, zMax);
+            int tiles = TileMath.countSegments(segs);
+
+            StringBuilder lv = new StringBuilder("[");
+            for (int i = 0; i < segs.length; i++) {
+                if (i > 0) lv.append(',');
+                int[] s = segs[i];
+                int n = (s[2] - s[1] + 1) * (s[4] - s[3] + 1);
+                lv.append("{\"z\":").append(s[0]).append(",\"n\":").append(n).append('}');
+            }
+            lv.append(']');
+
+            return "{\"ok\":true"
+                    + ",\"south\":" + fmt(b[0]) + ",\"west\":" + fmt(b[1])
+                    + ",\"north\":" + fmt(b[2]) + ",\"east\":" + fmt(b[3])
+                    + ",\"tiles\":" + tiles
+                    + ",\"bytes\":" + TileMath.estimateBytes(tiles)
+                    + ",\"seconds\":" + TileMath.estimateSeconds(tiles, 3)
+                    + ",\"limit\":" + TileMath.MAX_TILES
+                    + ",\"over\":" + (tiles > TileMath.MAX_TILES)
+                    + ",\"levels\":" + lv + "}";
+        }
+
+        @JavascriptInterface
+        public String tileStart(double lat, double lon, double radiusKm,
+                                int zMin, int zMax, String title, String urlTemplate) {
+            double[] b = TileMath.bboxAround(lat, lon, radiusKm);
+            return TileDownloader.get().start(title, b[0], b[1], b[2], b[3],
+                    zMin, zMax, urlTemplate);
+        }
+
+        @JavascriptInterface
+        public String tileState() {
+            return TileDownloader.get().stateJson();
+        }
+
+        @JavascriptInterface
+        public void tileCancel() {
+            TileDownloader.get().cancel();
+        }
+
+        @JavascriptInterface
+        public String tilePacks() {
+            return TileDownloader.get().packsJson();
+        }
+
+        @JavascriptInterface
+        public String tileDelete(String name) {
+            return TileDownloader.get().deletePack(name);
+        }
+
+        @JavascriptInterface
+        public boolean tileProbe(String name, int z, int x, int y) {
+            return TileDownloader.get().probe(name, z, x, y);
+        }
+
+        /** 瓦片包目录与占用，给界面显示「包存在哪、占了多大」 */
+        @JavascriptInterface
+        public String tileInfo() {
+            TileDownloader d = TileDownloader.get();
+            long used = d.usedBytes();
+            return "{\"dir\":\"" + esc(d.dir().getAbsolutePath()) + "\""
+                    + ",\"used\":" + used
+                    + ",\"usedText\":\"" + TileMath.humanBytes(used) + "\"}";
+        }
+    }
+
+    private static String fmt(double v) {
+        return String.format(java.util.Locale.US, "%.6f", v);
+    }
+
+    private static String esc(String s) {
+        if (s == null) return "";
+        return s.replace("\\", "\\\\").replace("\"", "\\\"");
     }
 }

@@ -29,6 +29,8 @@
 }
 
 *{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
+/* 显式声明：.btn 之类的类选择器会盖掉 UA 的 [hidden]{display:none} */
+[hidden]{display:none!important}
 html,body{height:100%}
 body{
   margin:0;
@@ -135,9 +137,12 @@ main{
   cursor:pointer;
 }
 .btn:active{transform:scale(.985)}
+.btn:disabled{opacity:.45;cursor:not-allowed}
+.btn:disabled:active{transform:none}
 .btn.ghost{background:transparent;color:var(--text);border-color:var(--line)}
 .btn.danger{background:var(--danger);color:#fff}
-.btnrow{display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-top:10px}
+/* auto-flow:column + auto-columns:1fr —— 两个按钮平分，只剩一个时自动占满 */
+.btnrow{display:grid;grid-auto-flow:column;grid-auto-columns:1fr;gap:8px;margin-top:10px}
 .btnrow .btn{width:100%}
 
 .daybar{height:8px;border-radius:99px;background:var(--panel2);overflow:hidden;margin:12px 0 10px;position:relative}
@@ -218,6 +223,39 @@ main{
 }
 .mapbtn.on{color:var(--accent);border-color:var(--accent-dim)}
 .mapbtn:active{transform:scale(.94)}
+
+/* ---------- 离线地图包 ---------- */
+.segrow{display:flex;gap:7px;margin-top:10px;flex-wrap:wrap}
+.segrow .chip-btn{font-size:12.5px;padding:6px 11px}
+
+.prog{margin:12px 0 6px;height:7px;border-radius:99px;background:var(--panel2);overflow:hidden}
+.prog i{display:block;height:100%;width:0;background:var(--accent);border-radius:99px;transition:width .35s ease}
+.progtext{font-size:12px;color:var(--muted);font-variant-numeric:tabular-nums;line-height:1.5}
+
+.packitem{display:flex;align-items:center;gap:10px;padding:10px 0;border-top:1px solid var(--line)}
+.packitem .pi-main{flex:1 1 auto;min-width:0}
+.packitem b{display:block;font-weight:600;font-size:13.5px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.packitem small{display:block;margin-top:2px;color:var(--muted);font-size:11.5px;font-variant-numeric:tabular-nums}
+.packitem .del{
+  flex:0 0 auto;width:30px;height:30px;border-radius:8px;
+  border:1px solid var(--line);background:transparent;color:var(--muted);
+  font-size:15px;line-height:1;font-family:inherit;cursor:pointer;
+}
+.packitem .del:active{color:var(--danger);border-color:var(--danger)}
+.packitem.bad b{color:var(--danger)}
+
+details.adv{margin-top:14px;border-top:1px solid var(--line);padding-top:10px}
+details.adv summary{cursor:pointer;font-size:12.5px;color:var(--muted);list-style:none}
+details.adv summary::-webkit-details-marker{display:none}
+details.adv summary::before{content:"▸ ";color:var(--muted)}
+details.adv[open] summary::before{content:"▾ "}
+.path{display:block;margin-top:3px;font-size:11px;line-height:1.45;word-break:break-all;color:var(--muted)}
+
+details.adv input{
+  width:100%;margin-top:9px;padding:9px 10px;border-radius:9px;
+  border:1px solid var(--line);background:var(--panel2);color:var(--text);
+  font-size:11.5px;font-family:ui-monospace,Consolas,monospace;
+}
 
 /* ---------- 知识库 ---------- */
 .searchbar{position:sticky;top:0;z-index:5;padding:2px 0 10px;background:linear-gradient(var(--bg) 70%,transparent)}

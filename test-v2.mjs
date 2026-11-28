@@ -17,8 +17,11 @@ window.__fake = {
   track: [], tracking: false, service: false, recording: false,
   session: 1000, lat: null, lon: null, alt: null, acc: 7, t: 0,
   led: false, screen: false,
-  profile: 'still', profileLabel: '省电 · 静止'
+  profile: 'still', profileLabel: '省电 · 静止',
+  tile: null
 };
+window.__packs = [];
+window.__tilePlan = null;
 function __dist(pts) {
   const R = 6371008.8, D2R = Math.PI / 180;
   let s = 0;
@@ -55,7 +58,39 @@ window.AndroidBridge = {
   exportGpx(c, n){ window.__lastGpx = { c: c, n: n }; return '已保存到「下载」文件夹：' + n; },
   openMap(lat, lon, name){ window.__lastMap = { lat: lat, lon: lon, name: name }; return 'amap'; },
   vibrate(){ }, toast(m){ window.__lastToast = m; },
-  platform(){ return 'android'; }, version(){ return '2.0'; }
+  platform(){ return 'android'; }, version(){ return '2.0'; },
+
+  /* ---- 离线瓦片包：返回可控的假数据，专门验证网页层的解析与渲染 ---- */
+  tilePlan(lat, lon, km, zMin, zMax){
+    window.__tilePlan = { lat: lat, lon: lon, km: km, zMin: zMin, zMax: zMax };
+    if (window.__tileOver) {
+      return JSON.stringify({ ok: true, tiles: 24000, bytes: 432000000, seconds: 900,
+        limit: 12000, over: true, levels: [{ z: 14, n: 24000 }] });
+    }
+    return JSON.stringify({
+      ok: true, south: 39.86, west: 116.33, north: 39.95, east: 116.48,
+      tiles: 412, bytes: 7416000, seconds: 17, limit: 12000, over: false,
+      levels: [{ z: 13, n: 28 }, { z: 14, n: 110 }, { z: 15, n: 274 }]
+    });
+  },
+  tileStart(lat, lon, km, zMin, zMax, title, url){
+    window.__tileStart = { lat: lat, lon: lon, km: km, zMin: zMin, zMax: zMax, title: title, url: url };
+    __fake.tile = { state: 'running', total: 412, done: 0, failed: 0, missing: 0,
+      bytes: 0, elapsed: 0, pack: 'flk-test', msg: '', verify: false };
+    return 'ok';
+  },
+  tileState(){
+    const t = __fake.tile;
+    if (!t) return JSON.stringify({ state: 'idle', total: 0, done: 0, failed: 0,
+      missing: 0, bytes: 0, elapsed: 0, pack: '', msg: '', verify: false });
+    return JSON.stringify(t);
+  },
+  tileCancel(){ if (__fake.tile) __fake.tile.state = 'cancelled'; },
+  tilePacks(){ return JSON.stringify(window.__packs); },
+  tileDelete(n){ window.__packs = window.__packs.filter(p => p.name !== n); return 'ok'; },
+  tileProbe(){ return true; },
+  tileInfo(){ return JSON.stringify({ dir: '/sdcard/Android/data/com.fieldkit.app/files/tiles',
+    used: 0, usedText: '0 B' }); }
 };
 `;
 
@@ -311,6 +346,93 @@ try {
   await shot('03-back-light');
   await evaluate('document.getElementById("btnTheme").click()');
   await sleep(300);
+
+  // ---- 10b. 离线瓦片包（MBTiles 预下载）----
+  await evaluate(`document.querySelector('[data-target="back"]').click()`);
+  await sleep(400);
+
+  check('App 里离线包卡片可用（不是「仅 App」提示）',
+    (await evaluate(`document.getElementById("offMain").hidden`)) === false &&
+    (await evaluate(`document.getElementById("offNa").hidden`)) === true);
+
+  const estText = await evaluate(`document.getElementById("offEstimate").textContent`);
+  check('预估显示张数与体积',
+    estText.indexOf('412') >= 0 && estText.indexOf('7.1 MB') >= 0, estText.replace(/\s+/g, ' ').slice(0, 90));
+
+  const planArgs = await evaluate(`window.__tilePlan`);
+  const curPos = await evaluate(`({ lat: __fake.lat, lon: __fake.lon })`);
+  check('预估用当前定位 + 默认档位（5km / z13-16）',
+    planArgs && planArgs.km === 5 && planArgs.zMin === 13 && planArgs.zMax === 16 &&
+    Math.abs(planArgs.lat - curPos.lat) < 1e-6,
+    planArgs ? `km=${planArgs.km} z=${planArgs.zMin}-${planArgs.zMax}` : '未调用');
+
+  await evaluate(`document.querySelector('#offRadius [data-km="10"]').click()`);
+  await sleep(300);
+  check('改半径会重新估范围',
+    (await evaluate(`window.__tilePlan.km`)) === 10);
+
+  await evaluate(`window.__tileOver = true; document.getElementById("btnOffRefresh").click()`);
+  await sleep(300);
+  check('超出单包上限时禁用下载按钮',
+    (await evaluate(`document.getElementById("btnOffline").disabled`)) === true);
+  check('超限给出明确提示',
+    (await evaluate(`document.getElementById("offEstimate").textContent`)).indexOf('超过单包上限') >= 0);
+  await evaluate(`window.__tileOver = false; document.getElementById("btnOffRefresh").click()`);
+  await sleep(300);
+
+  await evaluate(`document.getElementById("cardOffline").scrollIntoView({ block: "start" })`);
+  await sleep(350);
+  await shot('04-offline-card');
+
+  await evaluate(`document.getElementById("btnOffline").click()`);
+  await sleep(400);
+  const ts = await evaluate(`window.__tileStart || null`);
+  check('下载参数原样传给原生（半径/级别/标题）',
+    !!ts && ts.km === 10 && ts.zMin === 13 && ts.zMax === 16 && ts.title.indexOf('10km') >= 0,
+    ts ? `${ts.km}km z${ts.zMin}-${ts.zMax} 「${ts.title}」` : '未触发');
+
+  check('下载中：开始按钮收起、停止按钮出现',
+    (await evaluate(`document.getElementById("btnOffline").hidden`)) === true &&
+    (await evaluate(`document.getElementById("btnOffCancel").hidden`)) === false);
+
+  await evaluate(`__fake.tile.done = 206; __fake.tile.bytes = 3708000; __fake.tile.elapsed = 8;`);
+  await sleep(1200);                       // 等一轮 900ms 轮询
+  const progText = await evaluate(`document.getElementById("offProgText").textContent`);
+  const barW = await evaluate(`document.getElementById("offBar").style.width`);
+  check('进度条与文案跟随原生状态',
+    progText.indexOf('206 / 412') >= 0 && barW === '50%', progText.replace(/\s+/g, ' ') + ' | ' + barW);
+  await shot('04b-offline-progress');
+
+  await evaluate(`
+    window.__packs = [{ name: 'flk-20261129-0345', title: '当前位置 10km z13-16', tiles: 412,
+      minz: 13, maxz: 16, bounds: '116.33,39.86,116.48,39.95', tileBytes: 7416000,
+      diskBytes: 7536640, mtime: Date.now(), ok: true, error: '' }];
+    __fake.tile = { state: 'done', total: 412, done: 412, failed: 0, missing: 0,
+      bytes: 7416000, elapsed: 20, pack: 'flk-20261129-0345',
+      msg: '完成 412 张，7.1 MB', verify: true };
+  `);
+  await sleep(1200);
+  check('完成后开始按钮恢复、停止按钮收起',
+    (await evaluate(`document.getElementById("btnOffline").hidden`)) === false &&
+    (await evaluate(`document.getElementById("btnOffCancel").hidden`)) === true);
+
+  const listText = await evaluate(`document.getElementById("offPacks").textContent`);
+  check('包列表显示标题、张数、级别',
+    listText.indexOf('当前位置 10km z13-16') >= 0 && listText.indexOf('412') >= 0 &&
+    listText.indexOf('z13–16') >= 0, listText.replace(/\s+/g, ' ').slice(0, 90));
+  check('卡片徽章汇总已下载包',
+    (await evaluate(`document.getElementById("offChip").textContent`)).indexOf('1 个包') >= 0,
+    await evaluate(`document.getElementById("offChip").textContent`));
+
+  await evaluate(`document.getElementById("offPacks").scrollIntoView({ block: "center" })`);
+  await sleep(2600);          // 等 toast 自己消失，别挡住截图里的按钮
+  await shot('05-offline-packs');
+
+  await evaluate(`window.confirm = function () { return true; };`);
+  await evaluate(`document.querySelector("#offPacks .del").click()`);
+  await sleep(500);
+  check('删除后列表回到空状态',
+    (await evaluate(`document.getElementById("offPacks").textContent`)).indexOf('本机还没有离线包') >= 0);
 
   // ---- 11. 布局无横向溢出 ----
   const overflow = await evaluate(`

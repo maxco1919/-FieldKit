@@ -160,7 +160,7 @@
     $$('.tab').forEach(t => t.classList.toggle('on', t.dataset.target === name));
     $('#main').scrollTop = 0;
     if (name === 'compass') requestCompassPermission();
-    if (name === 'back') { updateBackUI(); drawMap(); }
+    if (name === 'back') { updateBackUI(); drawMap(); offRefreshPlan(); }
   }
   $$('.tab').forEach(t => t.addEventListener('click', () => goto(t.dataset.target)));
 
@@ -304,6 +304,7 @@
 
   function onPosition(pos) {
     const c = pos.coords;
+    const firstFix = S.lat === null;
     S.lat = c.latitude; S.lon = c.longitude;
     S.alt = c.altitude; S.acc = c.accuracy; S.spd = c.speed;
     S.lastFix = Date.now();
@@ -322,6 +323,8 @@
     renderPosition();
     // 装了 App 时轨迹由原生服务负责，网页这边只负责显示
     if (!IN_APP) addTrackPoint();
+    // 第一次拿到坐标，离线包的圆心才有意义
+    if (firstFix) offRefreshPlan();
   }
 
   function onGeoError(err) {
@@ -1508,6 +1511,303 @@ ${pts}
     });
   }
 
+  /* ================= 离线地图包（MBTiles） =================
+     下载由原生做：网页只负责「要多大的范围」和「把进度画出来」。
+     瓦片数学全部在 TileMath.java 里，这里不重复实现，避免两边算出不同的张数。 */
+  const OFF = {
+    km: 5, zMin: 13, zMax: 16,
+    url: '',
+    plan: null,
+    timer: null,
+    running: false
+  };
+
+  const offSupported = () => IN_APP && typeof APP.tilePlan === 'function';
+
+  function fmtBytes(b) {
+    if (!b || b < 0) return '0 B';
+    if (b < 1024) return b + ' B';
+    if (b < 1048576) return (b / 1024).toFixed(0) + ' KB';
+    if (b < 1073741824) return (b / 1048576).toFixed(1) + ' MB';
+    return (b / 1073741824).toFixed(2) + ' GB';
+  }
+
+  function fmtDur(sec) {
+    sec = Math.max(0, Math.round(sec));
+    if (sec < 60) return sec + ' 秒';
+    const m = Math.floor(sec / 60), s = sec % 60;
+    return m + ' 分' + (s ? ' ' + s + ' 秒' : '');
+  }
+
+  /** 用哪个点当圆心：当前定位 > 已设起点 > 上次位置 */
+  function offAnchor() {
+    if (S.lat !== null && S.lon !== null) return { lat: S.lat, lon: S.lon, src: '当前位置' };
+    if (S.start) return { lat: S.start.lat, lon: S.start.lon, src: '起点' };
+    const last = store.get('lastPos', null);
+    if (last && typeof last.lat === 'number') {
+      return { lat: last.lat, lon: last.lon, src: '上次位置' };
+    }
+    return null;
+  }
+
+  function offRefreshPlan() {
+    if (!offSupported()) return;
+    const est = $('#offEstimate');
+    if (!est) return;
+    const a = offAnchor();
+    if (!a) {
+      OFF.plan = null;
+      est.innerHTML = '还没有坐标。先到「现在」页点<b>开始定位</b>，或在「返回」页设一个起点。';
+      $('#btnOffline').disabled = true;
+      return;
+    }
+    const raw = call('tilePlan', a.lat, a.lon, OFF.km, OFF.zMin, OFF.zMax);
+    let p = null;
+    try { p = raw ? JSON.parse(raw) : null; } catch (e) { p = null; }
+    if (!p || !p.ok) {
+      OFF.plan = null;
+      est.textContent = '无法计算范围';
+      $('#btnOffline').disabled = true;
+      return;
+    }
+    OFF.plan = p;
+
+    const lv = (p.levels || []).map(l => 'z' + l.z + '×' + l.n).join(' · ');
+    let html = '<b>' + p.tiles.toLocaleString() + '</b> 张瓦片 · 约 <b>' + fmtBytes(p.bytes) +
+      '</b> · 预计 ' + fmtDur(p.seconds) +
+      '<br><span class="hint" style="padding:0">' + a.src + ' ' + OFF.km + ' km 半径 · z' +
+      OFF.zMin + '–' + OFF.zMax + ' · ' + lv + '</span>';
+
+    if (p.over) {
+      html += '<br><span style="color:var(--danger)">超过单包上限 ' +
+        p.limit.toLocaleString() + ' 张，请缩小半径或降低级别。</span>';
+    }
+    est.innerHTML = html;
+    $('#btnOffline').disabled = !!p.over || OFF.running;
+  }
+
+  function offRenderPacks(list) {
+    const box = $('#offPacks');
+    if (!box) return;
+    if (!list || !list.length) {
+      box.innerHTML = '<p class="hint" style="padding:12px 0 0">本机还没有离线包。</p>';
+      const chip = $('#offChip');
+      if (chip) { chip.textContent = '无离线包'; chip.className = 'chip'; }
+      return;
+    }
+    let total = 0;
+    box.innerHTML = list.map(p => {
+      total += p.diskBytes || 0;
+      const when = p.mtime ? new Date(p.mtime) : null;
+      const stamp = when
+        ? (when.getMonth() + 1) + '-' + String(when.getDate()).padStart(2, '0') + ' ' +
+          String(when.getHours()).padStart(2, '0') + ':' + String(when.getMinutes()).padStart(2, '0')
+        : '';
+      const meta = p.ok
+        ? p.tiles.toLocaleString() + ' 张 · z' + p.minz + '–' + p.maxz + ' · ' + fmtBytes(p.diskBytes) + ' · ' + stamp
+        : (p.error || '包损坏');
+      return '<div class="packitem' + (p.ok ? '' : ' bad') + '">' +
+        '<div class="pi-main"><b>' + (p.title || p.name) + '</b><small>' + meta + '</small></div>' +
+        '<button class="del" data-del="' + p.name + '" aria-label="删除这个包">✕</button>' +
+        '</div>';
+    }).join('');
+
+    $$('#offPacks .del').forEach(b => {
+      b.addEventListener('click', () => {
+        const name = b.getAttribute('data-del');
+        if (!window.confirm('删除离线包「' + name + '」？删除后需要重新下载。')) return;
+        const r = call('tileDelete', name);
+        if (r === 'ok') { toast('已删除'); offLoadPacks(); }
+        else toast('删除失败：' + r);
+      });
+    });
+
+    const chip = $('#offChip');
+    if (chip) {
+      chip.textContent = list.length + ' 个包 · ' + fmtBytes(total);
+      chip.className = 'chip ok';
+    }
+  }
+
+  function offLoadPacks() {
+    if (!offSupported()) return;
+    const raw = call('tilePacks');
+    let list = null;
+    try { list = raw ? JSON.parse(raw) : null; } catch (e) { list = null; }
+    offRenderPacks(list || []);
+  }
+
+  function offSetRunning(on) {
+    OFF.running = on;
+    $('#btnOffline').hidden = on;
+    $('#btnOffCancel').hidden = !on;
+    $('#offProg').hidden = !on;
+    if (!on) $('#btnOffline').disabled = !!(OFF.plan && OFF.plan.over);
+  }
+
+  function offApplyState(st) {
+    if (!st) return;
+    const pct = st.total > 0 ? Math.round(st.done / st.total * 100) : 0;
+    const bar = $('#offBar');
+    bar.style.width = pct + '%';
+
+    const chip = $('#offChip');
+    if (chip && st.state === 'running') {
+      chip.textContent = pct + '% · ' + st.done + '/' + st.total;
+      chip.className = 'chip';
+    }
+
+    const speed = st.elapsed > 0 ? st.done / st.elapsed : 0;
+    const left = speed > 0 ? (st.total - st.done) / speed : 0;
+    let line = pct + '% · ' + st.done + ' / ' + st.total + ' 张 · ' + fmtBytes(st.bytes);
+    if (st.failed) line += ' · 失败 ' + st.failed;
+    if (st.state === 'running') {
+      line += speed > 0 ? ' · 剩约 ' + fmtDur(left) : '';
+    } else {
+      line = (st.msg || '结束') + '（' + st.done + ' 张，' + fmtBytes(st.bytes) + '）';
+    }
+    if (st.state !== 'running' && st.verify === false) line += ' · 自检未通过';
+    $('#offProgText').textContent = line;
+
+    if (st.state !== 'running') {
+      offStopPolling();
+      offSetRunning(false);
+      offRefreshPlan();
+      offLoadPacks();
+      if (st.state === 'done' && st.verify) toast('离线包已就绪');
+      else if (st.state === 'error') toast(st.msg || '下载失败');
+    }
+  }
+
+  function offPollOnce() {
+    const raw = call('tileState');
+    let st = null;
+    try { st = raw ? JSON.parse(raw) : null; } catch (e) { st = null; }
+    if (!st) { offStopPolling(); return; }
+    offApplyState(st);
+  }
+
+  function offStartPolling() {
+    if (OFF.timer) return;
+    OFF.timer = setInterval(offPollOnce, 900);
+  }
+
+  function offStopPolling() {
+    if (OFF.timer) { clearInterval(OFF.timer); OFF.timer = null; }
+  }
+
+  function offStart() {
+    const a = offAnchor();
+    if (!a) { toast('先定位或用起点'); return; }
+    if (!OFF.plan) { offRefreshPlan(); return; }
+    if (OFF.plan.over) { toast('范围太大，先缩小'); return; }
+
+    const url = ($('#offUrl').value || '').trim();
+    const title = a.src + ' ' + OFF.km + 'km z' + OFF.zMin + '-' + OFF.zMax;
+    const r = call('tileStart', a.lat, a.lon, OFF.km, OFF.zMin, OFF.zMax, title, url);
+
+    if (r === 'ok') {
+      offSetRunning(true);
+      $('#offBar').style.width = '0%';
+      $('#offProgText').textContent = '正在连接瓦片源…';
+      offStartPolling();
+      return;
+    }
+    const why = {
+      busy: '已经有一个下载任务在跑',
+      too_many: '瓦片太多，超过单包上限',
+      bad_url: '瓦片源地址不对，必须是 http(s) 且含 {z} {x} {y}',
+      empty: '这个范围里没有瓦片',
+      no_ctx: '原生模块未初始化，请重装应用',
+      bad_zoom: '缩放级别不合法'
+    }[r];
+    toast(why || ('启动失败：' + r));
+  }
+
+  function initOffline() {
+    if (!offSupported()) {
+      $('#offChip').textContent = '仅 App';
+      $('#offNa').hidden = false;
+      return;
+    }
+    $('#offMain').hidden = false;
+
+    // 记住上次的选择
+    const saved = store.get('offPref', null);
+    if (saved) {
+      if (saved.km) OFF.km = saved.km;
+      if (saved.zMin && saved.zMax) { OFF.zMin = saved.zMin; OFF.zMax = saved.zMax; }
+      if (typeof saved.url === 'string') OFF.url = saved.url;
+    }
+
+    $$('#offRadius .chip-btn').forEach(b => {
+      b.classList.toggle('on', +b.dataset.km === OFF.km);
+      b.addEventListener('click', () => {
+        if (OFF.running) return;
+        OFF.km = +b.dataset.km;
+        $$('#offRadius .chip-btn').forEach(o => o.classList.toggle('on', o === b));
+        savePref();
+        offRefreshPlan();
+      });
+    });
+
+    $$('#offZoom .chip-btn').forEach(b => {
+      const [a, z] = b.dataset.z.split(',').map(Number);
+      b.classList.toggle('on', a === OFF.zMin && z === OFF.zMax);
+      b.addEventListener('click', () => {
+        if (OFF.running) return;
+        OFF.zMin = a; OFF.zMax = z;
+        $$('#offZoom .chip-btn').forEach(o => o.classList.toggle('on', o === b));
+        savePref();
+        offRefreshPlan();
+      });
+    });
+
+    if (OFF.url) $('#offUrl').value = OFF.url;
+    $('#offUrl').addEventListener('change', () => {
+      OFF.url = $('#offUrl').value.trim();
+      savePref();
+    });
+
+    function savePref() {
+      store.set('offPref', { km: OFF.km, zMin: OFF.zMin, zMax: OFF.zMax, url: OFF.url });
+    }
+
+    $('#btnOffline').addEventListener('click', offStart);
+    $('#btnOffCancel').addEventListener('click', () => {
+      call('tileCancel');
+      $('#offProgText').textContent = '正在停止…';
+    });
+    $('#btnOffRefresh').addEventListener('click', () => {
+      offLoadPacks();
+      offRefreshPlan();
+      toast('已刷新');
+    });
+
+    const info = call('tileInfo');
+    if (info) {
+      try {
+        const d = JSON.parse(info);
+        $('#offDir').textContent = d.dir || '—';
+        $('#offDir').title = '已占用 ' + (d.usedText || '0 B');
+      } catch (e) { /* 忽略 */ }
+    }
+
+    offLoadPacks();
+    offRefreshPlan();
+
+    // 进来时可能正有一个后台任务在跑（用户切走过）
+    const st = call('tileState');
+    try {
+      const s = st ? JSON.parse(st) : null;
+      if (s && s.state === 'running') {
+        offSetRunning(true);
+        offApplyState(s);
+        offStartPolling();
+      }
+    } catch (e) { /* 忽略 */ }
+  }
+
   /* ================= 启动 ================= */
   function boot() {
     buildCompassDial();
@@ -1536,6 +1836,7 @@ ${pts}
     }
 
     updateBackUI();
+    initOffline();
     tickClock();
     initPressure();
     updateLedUI();

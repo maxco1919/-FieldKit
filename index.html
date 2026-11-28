@@ -155,6 +155,53 @@
       <p class="hint">这张图由本机坐标和轨迹直接画，不下载地图瓦片、不联网，没信号也能看清走了多远、偏了多少。<br>右上角 <b>⤢</b> 看全程，<b>◎</b> 回到自己。<br>要看街道就点「在手机地图打开」，坐标会自动换算成高德的 GCJ-02，不会偏五百米。</p>
     </div>
 
+    <div class="card" id="cardOffline">
+      <div class="card-head"><span>离线地图包</span><span class="chip" id="offChip">检测中</span></div>
+
+      <p class="hint" id="offNa" hidden>离线包要写成本机的 SQLite（MBTiles）文件，只有安卓 App 能做。网页版请继续用上面的轨迹示意图。</p>
+
+      <div id="offMain" hidden>
+        <p class="hint">出发前在有网的地方，把常去区域的地图瓦片存进手机，形成一个 MBTiles 文件。山里没信号时它就在本机，不消耗流量。</p>
+
+        <div class="segrow" id="offRadius">
+          <button class="chip-btn" data-km="3">半径 3 km</button>
+          <button class="chip-btn on" data-km="5">半径 5 km</button>
+          <button class="chip-btn" data-km="10">半径 10 km</button>
+        </div>
+        <div class="segrow" id="offZoom">
+          <button class="chip-btn" data-z="12,14">粗略 z12–14</button>
+          <button class="chip-btn on" data-z="13,16">推荐 z13–16</button>
+          <button class="chip-btn" data-z="14,17">精细 z14–17</button>
+        </div>
+
+        <div class="out" id="offEstimate">需要先定位</div>
+
+        <div id="offProg" hidden>
+          <div class="prog"><i id="offBar"></i></div>
+          <div class="progtext" id="offProgText">准备中…</div>
+        </div>
+
+        <button class="btn" id="btnOffline" style="margin-top:12px">下载离线包</button>
+        <div class="btnrow" style="margin-top:8px">
+          <button class="btn ghost" id="btnOffCancel" hidden>停止下载</button>
+          <button class="btn ghost" id="btnOffRefresh">刷新包列表</button>
+        </div>
+
+        <div id="offPacks"></div>
+
+        <details class="adv">
+          <summary>高级：换瓦片源</summary>
+          <input id="offUrl" type="text" spellcheck="false"
+                 value="https://tile.openstreetmap.org/{z}/{x}/{y}.png">
+          <p class="hint">支持 <b>{z}</b> <b>{x}</b> <b>{y}</b> 与 <b>{−y}</b>（TMS 行号）。<br>
+            默认走 OpenStreetMap 公共瓦片服务，由志愿者出资维护，只适合小范围、低频使用。
+            要下大片区域请换成自建或商业瓦片源，否则可能被限流甚至封禁。</p>
+        </details>
+
+        <p class="hint" id="offDirLine">包存放位置<br><span class="mono path" id="offDir">—</span></p>
+      </div>
+    </div>
+
     <div class="card">
       <div class="card-head"><span>本段行程</span><span class="chipgroup"><span class="chip" id="profileChip" style="display:none"></span><span class="chip" id="trackChip">未记录</span></span></div>
       <div class="backgrid">
