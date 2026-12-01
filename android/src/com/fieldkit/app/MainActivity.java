@@ -103,12 +103,7 @@ public class MainActivity extends Activity {
             public WebResourceResponse shouldInterceptRequest(WebView view, WebResourceRequest request) {
                 Uri u = request.getUrl();
                 if (u != null && HOST.equals(u.getHost())) {
-                    String p = u.getPath();
-                    // /tile/{pack}/{z}/{x}/{y}.png —— 从 MBTiles 里取，不走 assets
-                    if (p != null && p.startsWith("/tile/")) {
-                        return serveTile(p);
-                    }
-                    return serveAsset(p);
+                    return serveAsset(u.getPath());
                 }
                 return null;
             }
@@ -146,65 +141,7 @@ public class MainActivity extends Activity {
 
         requestLocationPermission();
         requestNotificationPermission();
-        TileDownloader.get().init(getApplicationContext());
-        // 瓦片服务要跟下载器指向同一个目录，否则下完立刻就用不了
-        TileServer.init(TileDownloader.get().dir());
         web.loadUrl(START_URL);
-    }
-
-    /**
-     * /tile/{pack}/{z}/{x}/{y}.png
-     *
-     * <p>跑在 WebView 的 IO 线程，读 SQLite 不占 UI 线程。找不到瓦片就回 404——
-     * 前端把 404 和「还在加载」分开处理：404 说明这块区域没下过，可以干脆不画，
-     * 而不是一直等一个永远不来的响应。
-     */
-    private WebResourceResponse serveTile(String path) {
-        Map<String, String> headers = new HashMap<>();
-        headers.put("Cache-Control", "max-age=86400");
-        headers.put("Access-Control-Allow-Origin", "*");
-
-        String[] seg = path.split("/");
-        // ["", "tile", pack, z, x, "y.png"]
-        if (seg.length != 6) return tileNotFound(headers);
-
-        String pack = seg[2];
-        String ys = seg[5];
-        int dot = ys.indexOf('.');
-        if (dot > 0) ys = ys.substring(0, dot);
-
-        int z, x, y;
-        try {
-            z = Integer.parseInt(seg[3]);
-            x = Integer.parseInt(seg[4]);
-            y = Integer.parseInt(ys);
-        } catch (NumberFormatException e) {
-            return tileNotFound(headers);
-        }
-
-        byte[] data;
-        try {
-            data = TileServer.tile(pack, z, x, y);
-        } catch (Throwable t) {
-            Log.w(TAG, "读瓦片失败 " + pack + "/" + z + "/" + x + "/" + y + ": " + t);
-            return tileNotFound(headers);
-        }
-        if (data == null || data.length == 0) return tileNotFound(headers);
-
-        // 按包自带的 metadata 决定 MIME：矢量必须是 x-protobuf
-        String mime = TileServer.mimeOf(pack);
-        WebResourceResponse r = new WebResourceResponse(mime, null,
-                new java.io.ByteArrayInputStream(data));
-        r.setResponseHeaders(headers);
-        // 明确告诉 WebView 长度，省掉一次 chunked 判定的开销
-        r.setStatusCodeAndReasonPhrase(200, "OK");
-        return r;
-    }
-
-    private static WebResourceResponse tileNotFound(Map<String, String> headers) {
-        WebResourceResponse r = new WebResourceResponse("text/plain", "utf-8", 404, "Not Found",
-                headers, null);
-        return r;
     }
 
     /** 把 assets/www 下的文件映射成虚拟域名下的资源 */
@@ -642,113 +579,6 @@ public class MainActivity extends Activity {
             return MainActivity.this.openMap(lat, lon, name);
         }
 
-        /* ---- 离线瓦片包（MBTiles） ---- */
-
-        /**
-         * 预估一笔下载：给定中心点、半径、级别区间，返回 bbox、张数、体积、耗时。
-         * 网页端不重复实现瓦片数学——只认这里返回的数字，两边不会漂移。
-         */
-        @JavascriptInterface
-        public String tilePlan(double lat, double lon, double radiusKm, int zMin, int zMax,
-                               String format) {
-            if (zMin < 0) zMin = 0;
-            if (zMax > 20) zMax = 20;
-            if (zMax < zMin) { int t = zMin; zMin = zMax; zMax = t; }
-
-            double[] b = TileMath.bboxAround(lat, lon, radiusKm);
-            int[][] segs = TileMath.segments(b[0], b[1], b[2], b[3], zMin, zMax);
-            int tiles = TileMath.countSegments(segs);
-
-            StringBuilder lv = new StringBuilder("[");
-            for (int i = 0; i < segs.length; i++) {
-                if (i > 0) lv.append(',');
-                int[] s = segs[i];
-                int n = (s[2] - s[1] + 1) * (s[4] - s[3] + 1);
-                lv.append("{\"z\":").append(s[0]).append(",\"n\":").append(n).append('}');
-            }
-            lv.append(']');
-
-            return "{\"ok\":true"
-                    + ",\"south\":" + fmt(b[0]) + ",\"west\":" + fmt(b[1])
-                    + ",\"north\":" + fmt(b[2]) + ",\"east\":" + fmt(b[3])
-                    + ",\"tiles\":" + tiles
-                    + ",\"bytes\":" + TileMath.estimateBytes(tiles, TileFormat.avgBytes(format))
-                    + ",\"format\":\"" + TileFormat.normalize(format) + "\""
-                    + ",\"seconds\":" + TileMath.estimateSeconds(tiles, 3)
-                    + ",\"limit\":" + TileMath.MAX_TILES
-                    + ",\"over\":" + (tiles > TileMath.MAX_TILES)
-                    + ",\"levels\":" + lv + "}";
-        }
-
-        @JavascriptInterface
-        public String tileStart(double lat, double lon, double radiusKm,
-                                int zMin, int zMax, String title, String urlTemplate,
-                                String format) {
-            double[] b = TileMath.bboxAround(lat, lon, radiusKm);
-            return TileDownloader.get().start(title, b[0], b[1], b[2], b[3],
-                    zMin, zMax, urlTemplate, format);
-        }
-
-        @JavascriptInterface
-        public String tileState() {
-            return TileDownloader.get().stateJson();
-        }
-
-        @JavascriptInterface
-        public void tileCancel() {
-            TileDownloader.get().cancel();
-        }
-
-        @JavascriptInterface
-        public String tilePacks() {
-            return TileDownloader.get().packsJson();
-        }
-
-        @JavascriptInterface
-        public String tileDelete(String name) {
-            // 先放掉句柄，否则文件正被 SQLite 占着，删不掉或删了还在读旧数据
-            TileServer.drop(name);
-            return TileDownloader.get().deletePack(name);
-        }
-
-        @JavascriptInterface
-        public boolean tileProbe(String name, int z, int x, int y) {
-            return TileDownloader.get().probe(name, z, x, y);
-        }
-
-        /**
-         * 拼一张瓦片的 URL。
-         *
-         * 路径规则只写在原生这一处，网页层不重复实现——将来改了拦截路径，
-         * 不用同步改两处。附带效果是测试里可以把它换成 data URL，
-         * 不必真的起一个 WebView 就能验证渲染。
-         */
-        @JavascriptInterface
-        public String tileUrl(String pack, int z, int x, int y) {
-            if (!TileServer.validName(pack)) return "";
-            if (z < 0 || z > 22) return "";
-            int n = 1 << z;
-            if (x < 0 || x >= n || y < 0 || y >= n) return "";
-            return "https://" + HOST + "/tile/" + pack + "/" + z + "/" + x + "/" + y + ".png";
-        }
-
-        /** 瓦片包目录与占用，给界面显示「包存在哪、占了多大」 */
-        @JavascriptInterface
-        public String tileInfo() {
-            TileDownloader d = TileDownloader.get();
-            long used = d.usedBytes();
-            return "{\"dir\":\"" + esc(d.dir().getAbsolutePath()) + "\""
-                    + ",\"used\":" + used
-                    + ",\"usedText\":\"" + TileMath.humanBytes(used) + "\"}";
-        }
     }
 
-    private static String fmt(double v) {
-        return String.format(java.util.Locale.US, "%.6f", v);
-    }
-
-    private static String esc(String s) {
-        if (s == null) return "";
-        return s.replace("\\", "\\\\").replace("\"", "\\\"");
-    }
 }

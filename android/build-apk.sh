@@ -11,9 +11,26 @@ set -euo pipefail
 SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
 cd "$SCRIPT_DIR"
 
-TOOLS="${FIELDKIT_TOOLS:-$(cd "$SCRIPT_DIR/../.." && pwd)/.tools}"
-SDK="${ANDROID_SDK_ROOT:-${ANDROID_HOME:-$TOOLS/sdk}}"
-[ -n "${JAVA_HOME:-}" ] || export JAVA_HOME="$TOOLS/jdk-17.0.2"
+# 工具链查找顺序：FIELDKIT_TOOLS > 统一目录 D:/Workbuddy/.tools > 旧工作区 .tools
+DEFAULT_TOOLS=""
+for cand in \
+  "$SCRIPT_DIR/../../../.tools" \
+  "$SCRIPT_DIR/../../.tools"; do
+  if [ -d "$cand" ]; then
+    DEFAULT_TOOLS="$(cd "$cand" && pwd)"
+    break
+  fi
+done
+TOOLS="${FIELDKIT_TOOLS:-$DEFAULT_TOOLS}"
+if [ -z "$TOOLS" ] || [ ! -d "$TOOLS" ]; then
+  echo "找不到 Android 工具链，请设置 FIELDKIT_TOOLS 指向统一工具链目录（如 D:/Workbuddy/.tools）。"
+  exit 1
+fi
+# 兼容两种布局：统一目录（jdk/jdk-17.0.2 + android-sdk）与旧布局（jdk-17.0.2 + sdk）
+if [ -d "$TOOLS/android-sdk" ]; then SDK_DEFAULT="$TOOLS/android-sdk"; else SDK_DEFAULT="$TOOLS/sdk"; fi
+if [ -d "$TOOLS/jdk/jdk-17.0.2" ]; then JDK_DEFAULT="$TOOLS/jdk/jdk-17.0.2"; else JDK_DEFAULT="$TOOLS/jdk-17.0.2"; fi
+SDK="${ANDROID_SDK_ROOT:-${ANDROID_HOME:-$SDK_DEFAULT}}"
+[ -n "${JAVA_HOME:-}" ] || export JAVA_HOME="$JDK_DEFAULT"
 
 # Windows 下的工具带后缀，其他平台不带
 case "$(uname -s)" in
@@ -69,7 +86,7 @@ echo "  SDK  : $SDK"
 echo "== 0/6 同步网页资源 =="
 rm -rf assets/www
 mkdir -p assets/www
-cp ../index.html ../styles.css ../app.js ../data.js ../mvt.js ../icon.svg ../manifest.webmanifest assets/www/
+cp ../index.html ../styles.css ../app.js ../data.js ../icon.svg ../manifest.webmanifest assets/www/
 echo "  $(ls assets/www | wc -l) 个文件"
 
 echo "== 1/6 清理 =="

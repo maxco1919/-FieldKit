@@ -1,7 +1,7 @@
 /* 荒野手册 FieldKit — 离线缓存
    首次打开后，断网也能完整使用。 */
 
-const CACHE = 'fieldkit-v2';
+const CACHE = 'fieldkit-v3';
 const ASSETS = [
   './',
   './index.html',
