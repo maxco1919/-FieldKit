@@ -1,11 +1,12 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- 版本号不写在这里：由 build-apk.sh 从 version.txt 读取后注入。
-     aapt2 的版本注入参数不会覆盖 manifest 里的显式声明，两边各写一份必然对不上。 -->
+<!-- 荒野生存手册（survival-guide + FieldKit 合体版）
+     版本号由 build_apk.py 从 version.txt 读取后注入，不写在 manifest 里。 -->
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
-    package="com.fieldkit.app">
+    package="com.survival.fieldkit">
 
     <uses-sdk android:minSdkVersion="24" android:targetSdkVersion="34" />
 
+    <!-- 仅用于 WebView 加载本地虚拟 https://appassets.local（不发起任何外部请求） -->
     <uses-permission android:name="android.permission.INTERNET" />
     <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
 
@@ -31,8 +32,7 @@
     <uses-feature android:name="android.hardware.camera" android:required="false" />
     <uses-feature android:name="android.hardware.camera.flash" android:required="false" />
 
-    <!-- Android 11 起默认看不见别的应用，不声明这些就 resolveActivity 不到，
-         会出现「装了高德却只能开浏览器」的情况 -->
+    <!-- Android 11 起默认看不见别的应用，不声明这些就 resolveActivity 不到 -->
     <queries>
         <package android:name="com.autonavi.minimap" />
         <package android:name="com.baidu.BaiduMap" />
@@ -54,8 +54,10 @@
     <application
         android:allowBackup="true"
         android:hardwareAccelerated="true"
+        android:largeHeap="true"
         android:icon="@mipmap/ic_launcher"
         android:label="@string/app_name"
+        android:enableOnBackInvokedCallback="false"
         android:supportsRtl="true"
         android:theme="@style/AppTheme">
 

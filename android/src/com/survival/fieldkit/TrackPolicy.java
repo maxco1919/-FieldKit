@@ -1,4 +1,4 @@
-package com.fieldkit.app;
+package com.survival.fieldkit;
 
 /**
  * 定位采样策略（纯逻辑，不依赖 Android 框架）。

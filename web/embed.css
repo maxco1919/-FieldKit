@@ -1,0 +1,310 @@
+/* 荒野生存手册 — 两个模块之间的接线样式 */
+
+/* survival-guide 顶栏的「户外」入口 */
+.fk-top-link {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 8px 12px;
+  border-radius: 999px;
+  background: var(--accent, #4ade80);
+  color: #0f1115;
+  font-size: 13px;
+  font-weight: 700;
+  text-decoration: none;
+  white-space: nowrap;
+  border: 1px solid transparent;
+  transition: filter 0.2s ease, transform 0.2s ease;
+}
+.fk-top-link:hover { filter: brightness(1.06); text-decoration: none; }
+.fk-top-link:active { transform: translateY(1px); }
+.fk-top-link-text { margin-left: 4px; }
+
+/* survival-guide 总览页的入口卡片 */
+.fk-home-card {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  flex-wrap: wrap;
+  padding: 20px 22px;
+  margin-bottom: 24px;
+  border-radius: var(--radius, 12px);
+  border: 1px solid rgba(74, 222, 128, 0.35);
+  background:
+    radial-gradient(120% 160% at 0% 0%, rgba(74, 222, 128, 0.14), transparent 60%),
+    var(--bg-card, #1c2028);
+}
+.fk-home-card-title {
+  font-size: 17px;
+  font-weight: 700;
+  color: var(--text-primary, #e2e8f0);
+  margin-bottom: 6px;
+}
+.fk-home-card-desc {
+  font-size: 13px;
+  line-height: 1.7;
+  color: var(--text-secondary, #94a3b8);
+}
+.fk-home-card-btn {
+  display: inline-flex;
+  align-items: center;
+  padding: 10px 18px;
+  border-radius: 10px;
+  background: var(--accent, #4ade80);
+  color: #0f1115 !important;
+  font-size: 14px;
+  font-weight: 700;
+  text-decoration: none;
+  white-space: nowrap;
+}
+.fk-home-card-btn:hover { filter: brightness(1.06); text-decoration: none; }
+
+/* 总览页可点击栏目 */
+.fk-clickable { cursor: pointer; }
+.feature-item.fk-clickable { transition: border-color 0.2s ease, transform 0.2s ease, background 0.2s ease; }
+.feature-item.fk-clickable:hover {
+  border-color: var(--accent, #4ade80);
+  background: var(--bg-hover, #252a35);
+  transform: translateY(-2px);
+}
+.stat-card.fk-clickable { transition: border-color 0.2s ease, transform 0.2s ease; }
+.stat-card.fk-clickable:hover {
+  border-color: var(--accent, #4ade80);
+  transform: translateY(-2px);
+}
+.fk-clickable:focus-visible { outline: 2px solid var(--accent, #4ade80); outline-offset: 2px; }
+
+/* 打赏入口：embed.js 还会把对应 DOM 节点彻底移除，这里先保证不闪一下 */
+#coffeeBtn, #coffeeModal { display: none !important; }
+#home .info-panel > p[style*="font-size:13px"] { display: none !important; }
+
+/* FieldKit 顶栏的「返回手册」 */
+.fk-back-guide {
+  display: inline-flex;
+  align-items: center;
+  height: 34px;
+  padding: 0 10px;
+  margin-right: 6px;
+  border: 1px solid var(--line, #2a303c);
+  border-radius: 10px;
+  color: var(--text, #e2e8f0);
+  font-size: 12px;
+  font-weight: 600;
+  text-decoration: none;
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+.fk-back-guide:hover { text-decoration: none; filter: brightness(1.15); }
+
+/* FieldKit 顶栏原本就排得很满，小屏只留返回箭头图标，避免品牌换行 */
+@media (max-width: 520px) {
+  .topbar .brand b { white-space: nowrap; }
+  .topbar .brand span { display: none; }
+  .fk-back-guide { width: 36px; padding: 0; justify-content: center; }
+  .fk-back-text { display: none; }
+}
+
+@media (max-width: 720px) {
+  .fk-top-link { padding: 7px 10px; font-size: 12px; }
+  .fk-top-link-text { display: none; }
+  .top-bar .page-subtitle { display: none; }
+  .fk-home-card { padding: 16px; }
+  .fk-home-card-title { font-size: 15px; }
+  .fk-home-card-desc { font-size: 12px; }
+  .fk-home-card-btn { width: 100%; justify-content: center; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .feature-item.fk-clickable,
+  .stat-card.fk-clickable { transition: none; }
+  .feature-item.fk-clickable:hover,
+  .stat-card.fk-clickable:hover { transform: none; }
+}
+
+/* =====================================================================
+   手机端版面优化（主要为 320–768px 宽度）
+   ===================================================================== */
+html { -webkit-text-size-adjust: 100%; }
+
+/* 宽表格的滑动提示：默认不显示，手机上由 JS 在需要时插到表格上方 */
+.fk-table-scroll-hint { display: none; }
+
+@media (max-width: 768px) {
+  /* 模块内卡片间距和 padding 略收紧，减少无谓的长页面 */
+  .content-area { padding: 14px 12px calc(28px + env(safe-area-inset-bottom)); }
+  .info-panel { padding: 16px 14px; }
+  .card-grid { gap: 12px; }
+  .card { padding: 16px 14px; }
+
+  /* 横向分类标签：显示细滚动条 + 吸附，避免看不出可以横滑 */
+  .sub-nav {
+    scrollbar-width: thin;
+    scrollbar-color: var(--border-color) transparent;
+    scroll-snap-type: x proximity;
+    -webkit-overflow-scrolling: touch;
+  }
+  .sub-nav::-webkit-scrollbar { display: block !important; height: 4px; }
+  .sub-nav::-webkit-scrollbar-track { background: transparent; }
+  .sub-nav::-webkit-scrollbar-thumb { background: var(--border-color); border-radius: 999px; }
+  .sub-nav-btn { scroll-snap-align: start; min-height: 40px; display: inline-flex; align-items: center; justify-content: center; }
+
+  .paint-filter-list { scrollbar-width: thin; scrollbar-color: var(--border-color) transparent; }
+  .paint-filter-list::-webkit-scrollbar { display: block !important; height: 4px; }
+  .paint-filter-list::-webkit-scrollbar-thumb { background: var(--border-color); border-radius: 999px; }
+
+  /* 末日预演：先两列，手机再单列 */
+  #drillGrid { grid-template-columns: repeat(2, minmax(0, 1fr)) !important; }
+
+  /* 需要横向滑动的宽表格 */
+  .fk-table-overflow {
+    overflow-x: auto !important;
+    overscroll-behavior-x: contain;
+    -webkit-overflow-scrolling: touch;
+    scrollbar-width: thin;
+    scrollbar-color: var(--border-color) transparent;
+  }
+  .fk-table-overflow::after { display: none; }
+  .fk-table-overflow::-webkit-scrollbar { display: block !important; height: 6px; }
+  .fk-table-overflow::-webkit-scrollbar-track { background: transparent; }
+  .fk-table-overflow::-webkit-scrollbar-thumb { background: var(--border-color); border-radius: 999px; }
+  .fk-table-overflow th:first-child,
+  .fk-table-overflow td:first-child {
+    position: sticky;
+    left: 0;
+    z-index: 2;
+    box-shadow: 1px 0 0 var(--border-color);
+  }
+  .fk-table-overflow th:first-child { background: var(--bg-hover); }
+  .fk-table-overflow td:first-child { background: var(--bg-card); }
+  .fk-table-overflow tr:hover td:first-child { background: var(--bg-hover); }
+
+  .fk-table-scroll-hint {
+    display: flex;
+    align-items: center;
+    justify-content: flex-end;
+    margin: 0 2px 6px;
+    color: var(--text-muted);
+    font-size: 11px;
+    line-height: 1.4;
+  }
+}
+
+@media (max-width: 640px) {
+  /* 物资 / 农事管理表格：变成手机友好的卡片列表 */
+  .fk-card-table {
+    overflow: visible !important;
+    border: 0 !important;
+    background: transparent !important;
+  }
+  .fk-card-table table {
+    display: block;
+    width: 100% !important;
+    min-width: 0 !important;
+    border-collapse: separate;
+  }
+  .fk-card-table thead { display: none; }
+  .fk-card-table tbody { display: block; }
+  .fk-card-table tbody tr {
+    display: block;
+    margin-bottom: 10px;
+    padding: 10px 12px;
+    border: 1px solid var(--border-color);
+    border-radius: var(--radius-sm);
+    background: var(--bg-card);
+  }
+  .fk-card-table tbody tr:last-child { margin-bottom: 0; }
+  .fk-card-table tbody td {
+    display: flex;
+    align-items: flex-start;
+    justify-content: space-between;
+    gap: 12px;
+    width: auto;
+    padding: 7px 0 !important;
+    border-bottom: 1px dashed rgba(148, 163, 184, 0.18) !important;
+    text-align: right;
+    white-space: normal;
+    word-break: break-word;
+    font-size: 13px;
+    line-height: 1.6;
+  }
+  .fk-card-table tbody td:last-child { border-bottom: 0 !important; }
+  .fk-card-table tbody td::before {
+    content: attr(data-fk-label);
+    flex: 0 0 auto;
+    max-width: 46%;
+    color: var(--text-muted);
+    font-size: 12px;
+    font-weight: 600;
+    text-align: left;
+  }
+  .fk-card-table tbody td:first-child {
+    display: block;
+    text-align: left;
+    padding-top: 0 !important;
+    font-size: 14px;
+  }
+  .fk-card-table tbody .fk-cell-val {
+    flex: 1 1 auto;
+    min-width: 0;
+    text-align: right;
+  }
+  .fk-card-table tbody td:first-child .fk-cell-val {
+    display: block;
+    text-align: left;
+  }
+  .fk-card-table tbody td:first-child::before {
+    display: block;
+    max-width: none;
+    margin-bottom: 2px;
+    white-space: normal;
+  }
+  .fk-card-table tbody td[colspan] {
+    display: block;
+    padding: 18px 6px !important;
+    text-align: center;
+    border-bottom: 0 !important;
+  }
+  .fk-card-table tbody td[colspan]::before { content: none; }
+  .fk-card-table tbody td:last-child:not([colspan]) {
+    display: block;
+    padding-bottom: 0 !important;
+    text-align: left;
+  }
+  .fk-card-table tbody td:last-child:not([colspan])::before {
+    display: block;
+    margin-bottom: 6px;
+  }
+  .fk-card-table tbody td:last-child:not([colspan]) .fk-cell-val {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px;
+  }
+  .fk-card-table tbody td:last-child .btn {
+    flex: 1 1 calc(50% - 4px);
+    width: auto;
+    margin: 0 !important;
+    justify-content: center;
+  }
+  .fk-card-table tbody td:last-child .btn:last-child { margin-right: 0 !important; }
+
+  /* 末日预演卡片单列 */
+  #drillGrid { grid-template-columns: 1fr !important; }
+
+  /* 离线翻译：两栏 → 单栏 */
+  #translator .card-grid { grid-template-columns: 1fr !important; }
+  #translator .card { min-width: 0; }
+  #translator #trans-input { min-height: 120px; }
+  #translator #trans-btn-translate { width: 100%; justify-content: center; }
+  #translator #trans-result { min-height: 64px; }
+
+  /* 生存计算器里的倒计时器：四个横排输入 → 2×2 */
+  .form-grid[style*="120px"] { grid-template-columns: repeat(2, minmax(0, 1fr)) !important; }
+}
+
+@media (max-width: 380px) {
+  .content-area { padding-left: 10px; padding-right: 10px; }
+  .info-panel { padding: 14px 12px; }
+  .card { padding: 14px 12px; }
+  .fk-card-table tbody td { font-size: 12.5px; }
+}

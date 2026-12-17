@@ -1,4 +1,4 @@
-package com.fieldkit.app;
+package com.survival.fieldkit;
 
 import android.app.Notification;
 import android.app.NotificationChannel;
@@ -39,8 +39,8 @@ import java.util.Locale;
 public class TrackService extends Service implements LocationListener {
 
     private static final String TAG = "FieldKitTrack";
-    static final String ACTION_START = "com.fieldkit.app.track.START";
-    static final String ACTION_STOP = "com.fieldkit.app.track.STOP";
+    static final String ACTION_START = "com.survival.fieldkit.track.START";
+    static final String ACTION_STOP = "com.survival.fieldkit.track.STOP";
     static final String EXTRA_RECORD = "record";
 
     private static final String CHANNEL_ID = "fieldkit_track";

@@ -8,7 +8,7 @@ import fs from 'node:fs';
 const EDGE = 'C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe';
 const PORT = 9333;
 const PAGE = 'http://127.0.0.1:8321/index.html?debug=1';
-const OUT = 'D:/Workbuddy/2026-11-29-02-03-26/fieldkit/shots-v2';
+const OUT = 'C:/Users/MAX/Documents/deepseek-harness/default-workspace/fieldkit-handbook/tests/shots-v2';
 
 fs.mkdirSync(OUT, { recursive: true });
 

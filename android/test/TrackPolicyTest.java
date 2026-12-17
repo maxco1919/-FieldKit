@@ -1,11 +1,11 @@
-package com.fieldkit.app;
+package com.survival.fieldkit;
 
 /**
  * TrackPolicy 的纯 JDK 单元测试（不需要 Android SDK 与模拟器）。
  *
  * 运行：
  *   javac -d /tmp/tpt android/src/com/fieldkit/app/TrackPolicy.java android/test/TrackPolicyTest.java
- *   java -cp /tmp/tpt com.fieldkit.app.TrackPolicyTest
+ *   java -cp /tmp/tpt com.survival.fieldkit.TrackPolicyTest
  */
 public final class TrackPolicyTest {
 
