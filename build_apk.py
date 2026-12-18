@@ -26,6 +26,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent
 ANDROID = ROOT / "android"
 WEB = ROOT / "web"
+MODELS = ROOT / "models"
 DIST = ROOT / "dist"
 OUT = ANDROID / "build"
 WORKSPACE = ROOT.parent
@@ -142,6 +143,27 @@ def sync_assets():
         if f.is_file():
             shutil.copy2(f, www / f.name)
     log(f"== 同步网页资源：{len([f for f in files if f.is_file()])} 个文件 -> android/assets/www")
+    models_dst = ANDROID / "assets" / "models"
+    if models_dst.exists():
+        shutil.rmtree(models_dst)
+    if MODELS.exists():
+        shutil.copytree(MODELS, models_dst)
+        model_files = [p for p in models_dst.rglob("*") if p.is_file()]
+        log(f"== 同步模型资源：{len(model_files)} 个文件，{sum(p.stat().st_size for p in model_files)} bytes -> android/assets/models")
+
+
+def find_ort_aar():
+    cands = []
+    env = os.environ.get("FIELDKIT_ORT_AAR")
+    if env:
+        cands.append(Path(env))
+    for base in (ANDROID / "libs", WORKSPACE / "_tools" / "ort", ROOT / ".tools" / "ort"):
+        if base.exists():
+            cands.extend(sorted(base.glob("onnxruntime-android-*.aar")))
+    for c in cands:
+        if c.exists():
+            return c.resolve()
+    sys.exit("找不到 onnxruntime-android 的 AAR。请设置 FIELDKIT_ORT_AAR，或把 AAR 放到 ../_tools/ort/ 或 android/libs/ 下。")
 
 
 def main():
@@ -177,6 +199,31 @@ def main():
     for d in ("gen", "classes", "dex"):
         (OUT / d).mkdir(parents=True)
 
+    # ---- ONNX Runtime AAR：解出 classes.jar（编译 + dex）和 arm 原生库 ----
+    ort_abis = ("arm64-v8a", "armeabi-v7a")
+    ort_aar = find_ort_aar()
+    ort_dir = OUT / "ort"
+    ort_dir.mkdir(parents=True)
+    ort_jni_dir = ort_dir / "jni"
+    with zipfile.ZipFile(ort_aar) as z:
+        z.extract("classes.jar", ort_dir)
+        for n in z.namelist():
+            if any(n.startswith("jni/" + abi + "/") for abi in ort_abis) and n.endswith(".so"):
+                z.extract(n, ort_dir)
+    ort_classes_jar = ort_dir / "classes.jar"
+    ort_classes_dir = OUT / "ort_classes"
+    ort_classes_dir.mkdir(parents=True)
+    with zipfile.ZipFile(ort_classes_jar) as z:
+        z.extractall(ort_classes_dir)
+    ort_sos = []
+    for abi in ort_abis:
+        abi_sos = sorted((ort_dir / "jni" / abi).glob("*.so"))
+        if not abi_sos:
+            sys.exit("ORT AAR 中没有找到 " + abi + " 的 .so 原生库")
+        for so in abi_sos:
+            ort_sos.append((abi, so))
+    log(f"== ORT AAR：{ort_aar.name}，classes.jar {ort_classes_jar.stat().st_size} bytes，原生 .so {sum(p.stat().st_size for _, p in ort_sos)} bytes")
+
     log("== 1/6 编译资源 (aapt2) ==")
     run([aapt2, "compile", "--dir", ANDROID / "res", "-o", OUT / "res.zip"], cwd=ANDROID)
     run([
@@ -199,13 +246,13 @@ def main():
     run([
         javac, "-source", "11", "-target", "11", "-encoding", "UTF-8",
         "-nowarn", "-Xlint:-options",
-        "-classpath", android_jar,
+        "-classpath", str(android_jar) + os.pathsep + str(ort_classes_jar),
         "-d", OUT / "classes",
         "@" + str(OUT / "sources.txt"),
     ], cwd=ANDROID)
 
     log("== 3/6 生成 dex (d8) ==")
-    classes = sorted((OUT / "classes").rglob("*.class"))
+    classes = sorted(list((OUT / "classes").rglob("*.class")) + list(ort_classes_dir.rglob("*.class")))
     (OUT / "classes.txt").write_text("\n".join(str(p).replace("\\", "/") for p in classes), encoding="utf-8")
     run([
         java, "-cp", d8_jar, "com.android.tools.r8.D8",
@@ -226,6 +273,8 @@ def main():
                 arc = full.relative_to(ANDROID).as_posix()
                 z.write(full, arc)
                 asset_count += 1
+        for abi, so in ort_sos:
+            z.write(so, "lib/" + abi + "/" + so.name)
     log(f"  dex: {sum(d.stat().st_size for d in dex_files)} bytes, assets: {asset_count} 个文件")
 
     log("== 5/6 对齐 ==")

@@ -1,0 +1,48 @@
+{
+  "name": "plant",
+  "version": "2",
+  "model_id": "plant-4066-qdq-int8-cal-v2",
+  "source": "https://github.com/quarrying/quarrying-plant-id",
+  "license": "BSD-3-Clause",
+  "model_file": "model.onnx",
+  "model_format": "ONNX QDQ INT8, opset 13",
+  "model_sha256": "cdaf16c04f0edee97093d6c531eb23e8e54a712666af4008933caab3cfd4e3dc",
+  "labels_file": "labels.json",
+  "labels_count": 4066,
+  "input": {
+    "shape": [
+      1,
+      3,
+      224,
+      224
+    ],
+    "type": "float32",
+    "layout": "NCHW",
+    "resize": "short_side=224, center_crop 224",
+    "color": "RGB",
+    "mean": [
+      0.485,
+      0.456,
+      0.406
+    ],
+    "std": [
+      0.229,
+      0.224,
+      0.225
+    ]
+  },
+  "calibration": {
+    "quantization_calibration_images": 36,
+    "quantization_calibration_note": "includes 18 augmented repo sample images + first 2 Wikimedia Commons images of each of 9 toxic species (7 in-distribution + 2 OOD)",
+    "temperature": 0.6,
+    "temperature_fit_images": 14,
+    "low_confidence_threshold": 0.5,
+    "eval_images": 14,
+    "eval_top1": 0.42857142857142855,
+    "eval_nll_at_T1": 4.2625768201876975,
+    "eval_ece5_at_T1": 0.20556472669944242,
+    "eval_nll_at_T": 4.760203707226686,
+    "eval_ece5_at_T": 0.16235425055158018,
+    "warning": "极小的试校准集，结果仅用于流程验证；不能作为可靠科研或食用/药用依据"
+  }
+}

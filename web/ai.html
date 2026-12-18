@@ -1,0 +1,153 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover,maximum-scale=1,user-scalable=no">
+<meta name="theme-color" content="#0f1115">
+<title>离线识物 · FieldKit</title>
+<style>
+  :root {
+    --bg: #0f1115; --card: #161b1a; --card2: #1b2320; --line: #26322d;
+    --text: #e6ede9; --muted: #8a9a93; --accent: #4fd1a5; --warn: #f5b942; --danger: #f26b6b;
+  }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; min-height: 100%; background: var(--bg); color: var(--text);
+    font-family: -apple-system, "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif; }
+  body { padding-bottom: calc(24px + env(safe-area-inset-bottom)); }
+  .topbar { position: sticky; top: 0; z-index: 5; display: flex; align-items: center; gap: 10px;
+    padding: calc(env(safe-area-inset-top) + 10px) 14px 10px; background: rgba(15,17,21,.96);
+    border-bottom: 1px solid var(--line); backdrop-filter: blur(10px); }
+  .back { display: inline-flex; align-items: center; height: 36px; padding: 0 10px; color: var(--text);
+    text-decoration: none; border: 1px solid var(--line); border-radius: 10px; font-size: 13px;
+    background: var(--card2); font-family: inherit; }
+  .title { font-size: 17px; font-weight: 700; letter-spacing: .04em; }
+  .head-icon { width: 28px; height: 28px; border-radius: 8px; flex: 0 0 auto; }
+  .chip { margin-left: auto; font-size: 11px; color: var(--accent); border: 1px solid var(--line);
+    border-radius: 999px; padding: 4px 9px; white-space: nowrap; }
+  main { padding: 14px 14px 0; max-width: 720px; margin: 0 auto; }
+  .card { background: var(--card); border: 1px solid var(--line); border-radius: 14px; padding: 16px; margin-bottom: 12px; }
+  .modes { display: flex; gap: 8px; }
+  .mode { flex: 1; height: 42px; border-radius: 10px; border: 1px solid var(--line); background: var(--card2);
+    color: var(--text); font-size: 14px; font-weight: 600; }
+  .mode.on { border-color: var(--accent); color: var(--accent); background: rgba(79,209,165,.08); }
+  .mode:disabled { opacity: .45; }
+  .desc { margin: 12px 0 0; color: var(--muted); font-size: 13px; line-height: 1.7; }
+  .btnrow { display: flex; gap: 10px; margin-top: 14px; }
+  .btn { flex: 1; min-height: 48px; border-radius: 12px; border: 1px solid var(--line); background: var(--card2);
+    color: var(--text); font-size: 15px; font-weight: 700; display: inline-flex; align-items: center; justify-content: center; gap: 8px; }
+  .btn.primary { background: var(--accent); color: #07130d; border-color: transparent; }
+  .btn:disabled { opacity: .5; }
+  .statusline { margin-top: 12px; color: var(--muted); font-size: 12px; line-height: 1.6; }
+  .preview { width: 100%; aspect-ratio: 4 / 3; border-radius: 12px; overflow: hidden; background: var(--card2);
+    border: 1px solid var(--line); display: flex; align-items: center; justify-content: center; color: var(--muted); font-size: 13px; }
+  .preview img { width: 100%; height: 100%; object-fit: cover; display: none; }
+  .warn { color: var(--warn); font-size: 12px; line-height: 1.7; margin-top: 12px; }
+  .disclaimer { color: var(--muted); font-size: 11.5px; line-height: 1.7; margin: 6px 2px 0; }
+  .spinner { width: 15px; height: 15px; border: 2px solid rgba(255,255,255,.25); border-top-color: var(--accent);
+    border-radius: 50%; display: inline-block; animation: spin .8s linear infinite; }
+  @keyframes spin { to { transform: rotate(360deg); } }
+  #results { display: none; scroll-margin-top: 72px; }
+  .top1 { display: flex; align-items: baseline; gap: 8px; flex-wrap: wrap; }
+  .top1 .zh { font-size: 22px; font-weight: 800; }
+  .top1 .latin { font-size: 12px; color: var(--muted); font-style: italic; }
+  .sub { color: var(--muted); font-size: 12.5px; margin-top: 4px; }
+  .score { margin-left: auto; font-size: 18px; font-weight: 800; color: var(--accent); }
+  .row { padding: 10px 0; border-bottom: 1px solid rgba(255,255,255,.05); }
+  .row:last-child { border-bottom: 0; }
+  .row .name { display: flex; align-items: baseline; gap: 8px; font-size: 14px; }
+  .row .name .lat { color: var(--muted); font-size: 11.5px; font-style: italic; }
+  .row .pct { margin-left: auto; color: var(--muted); font-size: 12.5px; }
+  .bar { height: 4px; margin-top: 6px; border-radius: 999px; background: rgba(255,255,255,.07); overflow: hidden; }
+  .bar i { display: block; height: 100%; background: var(--accent); border-radius: 999px; }
+  .error { color: var(--danger); font-size: 13px; line-height: 1.7; }
+  .meta { color: var(--muted); font-size: 11.5px; line-height: 1.7; margin-top: 10px; }
+  .facts { margin-top: 12px; padding-top: 12px; border-top: 1px solid var(--line); }
+  .facts-head { display: flex; align-items: center; gap: 8px; margin-bottom: 6px; }
+  .facts-title { font-size: 14px; font-weight: 700; }
+  .tox-badge { margin-left: auto; font-size: 11px; font-weight: 700; padding: 3px 9px; border-radius: 999px; border: 1px solid var(--line); white-space: nowrap; }
+  .tox-badge.toxic { color: #ffd7d7; background: rgba(242, 107, 107, 0.16); border-color: rgba(242, 107, 107, 0.55); }
+  .tox-badge.caution { color: #ffe8b8; background: rgba(245, 185, 66, 0.14); border-color: rgba(245, 185, 66, 0.55); }
+  .tox-badge.food { color: #c8f5e3; background: rgba(79, 209, 165, 0.14); border-color: rgba(79, 209, 165, 0.55); }
+  .tox-badge.unknown { color: var(--muted); }
+  .facts-line { font-size: 13px; line-height: 1.7; margin-top: 4px; }
+  .facts-line b { color: var(--text); }
+  .facts-uses { margin: 8px 0 0; padding-left: 18px; color: var(--muted); font-size: 12.5px; line-height: 1.7; }
+  .facts-uses li { margin: 3px 0; }
+  .facts-warning { margin-top: 8px; font-size: 12px; line-height: 1.7; color: var(--warn); }
+  .facts-muted { color: var(--muted); font-size: 12px; line-height: 1.7; margin-top: 4px; }
+  .trust { display: flex; align-items: center; gap: 8px; margin-top: 10px; }
+  .trust-bar { flex: 1; height: 6px; border-radius: 999px; background: rgba(255,255,255,.07); overflow: hidden; }
+  .trust-bar i { display: block; height: 100%; width: 0; border-radius: 999px; background: var(--accent); transition: width .3s ease; }
+  .trust-label { font-size: 12px; font-weight: 700; white-space: nowrap; }
+  .trust-label.high { color: var(--accent); }
+  .trust-label.mid { color: var(--warn); }
+  .trust-label.low { color: var(--danger); }
+  .lookalikes { margin-top: 12px; padding: 12px; border-radius: 12px; border: 1px solid rgba(242, 107, 107, .45); background: rgba(242, 107, 107, .08); }
+  .lookalikes.hidden { display: none; }
+  .lookalikes-title { font-size: 13px; font-weight: 800; color: #ffd7d7; margin-bottom: 6px; }
+  .lookalikes ul { margin: 0; padding-left: 18px; color: #ffd7d7; font-size: 12.5px; line-height: 1.7; }
+</style>
+</head>
+<body>
+<header class="topbar">
+  <button class="back" id="aiBack" type="button">← 返回</button>
+  <img class="head-icon" src="ai-icon.svg" alt="">
+  <div class="title">离线识物</div>
+  <span class="chip">试用版</span>
+</header>
+<main>
+  <section class="card">
+    <div class="modes" role="tablist" aria-label="识别类型">
+      <button class="mode on" id="modePlant" type="button" role="tab" aria-selected="true">植物 · 4066 类</button>
+    </div>
+    <p class="desc">拍一张植物的花、叶或整株照片，或从相册选图。模型、标签和推理全部在本机，图片不会上传。</p>
+    <div class="btnrow">
+      <button class="btn primary" id="btnCamera" type="button">📷 拍照识别</button>
+      <button class="btn" id="btnPick" type="button">🖼️ 从相册选择</button>
+    </div>
+    <div class="statusline" id="aiStatus">正在检查模型…</div>
+  </section>
+
+  <section class="card">
+    <div class="preview" id="previewBox">
+      <span id="previewHint">还没有图片</span>
+      <img id="previewImg" alt="待识别图片预览">
+    </div>
+    <div class="warn" id="warnLine" hidden></div>
+  </section>
+
+  <section class="card" id="results" aria-live="polite">
+    <div class="top1">
+      <span class="zh" id="topZh">—</span>
+      <span class="latin" id="topLatin"></span>
+      <span class="score" id="topScore"></span>
+    </div>
+    <div class="sub" id="topSub"></div>
+    <div class="trust">
+      <div class="trust-bar"><i id="trustFill"></i></div>
+      <span class="trust-label" id="trustLabel">—</span>
+    </div>
+    <div class="lookalikes hidden" id="lookalikes">
+      <div class="lookalikes-title">⚠ 易混/近缘属提醒</div>
+      <ul id="lookalikesList"></ul>
+    </div>
+    <div id="otherRows" style="margin-top:12px"></div>
+    <div class="facts" id="plantFacts">
+      <div class="facts-head">
+        <span class="facts-title">用途与可食性（参考）</span>
+        <span class="tox-badge unknown" id="toxBadge">资料加载中</span>
+      </div>
+      <div class="facts-line" id="factsEdible"></div>
+      <ul class="facts-uses" id="factsUses"></ul>
+      <div class="facts-warning" id="factsWarning"></div>
+      <div class="facts-muted" id="factsNote"></div>
+    </div>
+    <div class="meta" id="resultMeta"></div>
+  </section>
+
+  <p class="disclaimer">百科信息整理自公开植物资料，仅供户外科普参考。</p>
+  <p class="disclaimer">识别结果仅供户外科普与应急参考，<b>不能用于判断植物是否可食用</b>，也不能替代专业医疗或毒理鉴定。野外采食请遵守当地法律法规。</p>
+</main>
+<script src="ai.js"></script>
+</body>
+</html>

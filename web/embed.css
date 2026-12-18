@@ -308,3 +308,35 @@ html { -webkit-text-size-adjust: 100%; }
   .card { padding: 14px 12px; }
   .fk-card-table tbody td { font-size: 12.5px; }
 }
+
+/* ---------- 离线识物入口图标 ---------- */
+.fk-ai-nav { display: flex; align-items: center; }
+.fk-ai-nav .nav-icon img {
+  width: 22px; height: 22px; border-radius: 6px; display: block;
+  box-shadow: 0 0 0 1px rgba(79, 209, 165, 0.25);
+}
+.fk-ai-new {
+  margin-left: auto; padding: 1px 6px; border-radius: 999px;
+  font-size: 9px; font-weight: 800; letter-spacing: 0.06em;
+  color: #07130d; background: var(--accent, #4ade80);
+}
+.fk-home-ai-tile {
+  display: flex; align-items: center; gap: 12px;
+  margin: 14px 0 18px; padding: 14px 16px;
+  border-radius: var(--radius, 12px);
+  border: 1px solid rgba(79, 209, 165, 0.35);
+  background:
+    radial-gradient(120% 160% at 0% 0%, rgba(79, 209, 165, 0.12), transparent 60%),
+    var(--bg-card, #1c2028);
+  color: var(--text-primary, #e2e8f0);
+  text-decoration: none;
+}
+.fk-home-ai-tile:hover { border-color: var(--accent, #4ade80); text-decoration: none; }
+.fk-ai-tile-icon { width: 44px; height: 44px; border-radius: 12px; flex: 0 0 auto; }
+.fk-ai-tile-text { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
+.fk-ai-tile-text strong { font-size: 15px; color: var(--text-primary, #e2e8f0); }
+.fk-ai-tile-text small { font-size: 12px; line-height: 1.6; color: var(--text-secondary, #94a3b8); }
+.fk-ai-tile-arrow { margin-left: auto; font-size: 20px; color: var(--accent, #4ade80); flex: 0 0 auto; }
+.fk-ai-card-head { display: flex; align-items: center; gap: 8px; }
+.fk-ai-card-head .chip { margin-left: auto; }
+.fk-ai-icon { width: 26px; height: 26px; border-radius: 7px; flex: 0 0 auto; }

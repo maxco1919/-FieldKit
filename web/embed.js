@@ -249,6 +249,36 @@
       home.insertBefore(card, home.firstChild);
     }
 
+    // 「总览」导航项后面的离线识物图标入口
+    var homeNav = document.querySelector('.nav-item[data-section="home"]');
+    if (homeNav && !document.getElementById('fkAiNav')) {
+      var aiNav = document.createElement('button');
+      aiNav.id = 'fkAiNav';
+      aiNav.type = 'button';
+      aiNav.className = 'nav-item fk-ai-nav';
+      aiNav.title = '拍照识别植物（离线试用）';
+      aiNav.innerHTML = '<span class="nav-icon"><img src="ai-icon.svg" alt=""></span>' +
+        '<span>离线识物</span><span class="fk-ai-new">NEW</span>';
+      homeNav.insertAdjacentElement('afterend', aiNav);
+      aiNav.addEventListener('click', function () { location.href = 'ai.html'; });
+    }
+
+    // 总览页统计卡后面的离线识物大图标入口
+    if (home && !document.getElementById('fkHomeAiTile')) {
+      var statsGrid = home.querySelector('.stats-grid');
+      if (statsGrid) {
+        var aiTile = document.createElement('a');
+        aiTile.id = 'fkHomeAiTile';
+        aiTile.href = 'ai.html';
+        aiTile.className = 'fk-home-ai-tile';
+        aiTile.innerHTML = '<img src="ai-icon.svg" alt="" class="fk-ai-tile-icon">' +
+          '<span class="fk-ai-tile-text"><strong>离线识物（试用）</strong>' +
+          '<small>拍花识植物 · 本机 4066 类模型 · 图片不上传</small></span>' +
+          '<span class="fk-ai-tile-arrow">→</span>';
+        statsGrid.insertAdjacentElement('afterend', aiTile);
+      }
+    }
+
     /* ---------- 总览页栏目 → 对应板块 ---------- */
     function jumpTo(section, sub) {
       var old = suppressNavPush;
@@ -563,6 +593,19 @@
           history.back();
         }
       });
+    }
+
+    // 工具页顶部的「离线识物」入口
+    var toolsPage = document.getElementById('page-tools');
+    if (toolsPage && !document.getElementById('fkAiEntry')) {
+      var aiCard = document.createElement('div');
+      aiCard.id = 'fkAiEntry';
+      aiCard.className = 'card';
+      aiCard.innerHTML =
+        '<div class="card-head fk-ai-card-head"><img src="ai-icon.svg" alt="" class="fk-ai-icon"><span>离线识物（试用）</span><span class="chip">植物 4066 类</span></div>' +
+        '<p class="hint">拍照或从相册选图，在本机用 ONNX 模型识别植物；模型和图片都不出手机。</p>' +
+        '<a class="btn" href="ai.html" style="margin-top:12px;display:flex;text-decoration:none">打开离线识物</a>';
+      toolsPage.insertBefore(aiCard, toolsPage.firstChild);
     }
 
     var fkTabStack = [];

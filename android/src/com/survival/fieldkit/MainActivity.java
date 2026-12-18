@@ -10,8 +10,12 @@ import android.content.ContentValues;
 import android.content.Context;
 import android.content.Intent;
 import android.content.pm.PackageManager;
+import android.graphics.Bitmap;
+import android.graphics.BitmapFactory;
+import android.graphics.Matrix;
 import android.hardware.camera2.CameraCharacteristics;
 import android.hardware.camera2.CameraManager;
+import android.media.ExifInterface;
 import android.net.Uri;
 import android.os.Build;
 import android.os.Bundle;
@@ -40,6 +44,8 @@ import android.webkit.WebViewClient;
 import android.widget.FrameLayout;
 import android.widget.Toast;
 
+import org.json.JSONObject;
+
 import java.io.ByteArrayInputStream;
 import java.io.File;
 import java.io.FileOutputStream;
@@ -49,6 +55,8 @@ import java.nio.charset.StandardCharsets;
 import java.util.HashMap;
 import java.util.Locale;
 import java.util.Map;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
 
 /**
  * 荒野生存手册 — 原生外壳。
@@ -71,6 +79,9 @@ public class MainActivity extends Activity {
     private static final int REQ_CAMERA = 1003;
     private static final int REQ_NOTIF = 1004;
     private static final int REQ_FILE = 1005;
+    private static final int REQ_AI_CAMERA = 1006;
+    private static final int REQ_AI_PICK = 1007;
+    private static final int REQ_AI_CAMERA_PERM = 1008;
 
     private WebView web;
     private long lastBackPress = 0L;
@@ -80,6 +91,13 @@ public class MainActivity extends Activity {
     private boolean torchOn = false;
 
     private ValueCallback<Uri[]> pendingFileCallback;
+
+    private ExecutorService aiExecutor;
+    private AiPlantRunner aiRunner;
+    private volatile boolean aiBusy = false;
+    private String pendingAiMode;
+    private String pendingAiRequestId;
+    private Uri pendingCameraUri;
 
     @SuppressLint({"SetJavaScriptEnabled", "AddJavascriptInterface"})
     @Override
@@ -251,6 +269,7 @@ public class MainActivity extends Activity {
 
         requestLocationPermission();
         requestNotificationPermission();
+        aiExecutor = Executors.newSingleThreadExecutor();
         web.loadUrl(START_URL);
     }
 
@@ -346,6 +365,15 @@ public class MainActivity extends Activity {
             if (!granted) {
                 Toast.makeText(this, "未开启通知权限，锁屏将看不到坐标", Toast.LENGTH_LONG).show();
             }
+        } else if (requestCode == REQ_AI_CAMERA_PERM) {
+            if (granted) {
+                startAiCameraIntent();
+            } else {
+                String mode = pendingAiMode;
+                String req = pendingAiRequestId;
+                resetAiPending();
+                sendAiError(req, mode, "未授予相机权限，无法拍照识别");
+            }
         }
     }
 
@@ -372,7 +400,260 @@ public class MainActivity extends Activity {
             }
             return;
         }
+        if (requestCode == REQ_AI_CAMERA) {
+            handleAiCameraResult(resultCode, data);
+            return;
+        }
+        if (requestCode == REQ_AI_PICK) {
+            handleAiPickResult(resultCode, data);
+            return;
+        }
         super.onActivityResult(requestCode, resultCode, data);
+    }
+
+    /* ---------------- 离线识物（植物识别试用） ---------------- */
+
+    private void resetAiPending() {
+        pendingAiMode = null;
+        pendingAiRequestId = null;
+    }
+
+    private void beginAiCamera(final String mode, final String requestId) {
+        if (!"plant".equals(mode)) {
+            sendAiError(requestId, mode, "未知的识别类型");
+            return;
+        }
+        if (aiBusy) {
+            sendAiError(requestId, mode, "上一张图片还在本地识别中，请稍候");
+            return;
+        }
+        pendingAiMode = mode;
+        pendingAiRequestId = requestId;
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M
+                && checkSelfPermission(Manifest.permission.CAMERA) != PackageManager.PERMISSION_GRANTED) {
+            requestPermissions(new String[]{Manifest.permission.CAMERA}, REQ_AI_CAMERA_PERM);
+            return;
+        }
+        startAiCameraIntent();
+    }
+
+    private void startAiCameraIntent() {
+        try {
+            Intent intent = new Intent(MediaStore.ACTION_IMAGE_CAPTURE);
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                ContentValues values = new ContentValues();
+                values.put(MediaStore.Images.Media.DISPLAY_NAME,
+                        "fieldkit_ai_" + System.currentTimeMillis() + ".jpg");
+                values.put(MediaStore.Images.Media.MIME_TYPE, "image/jpeg");
+                values.put(MediaStore.Images.Media.RELATIVE_PATH,
+                        Environment.DIRECTORY_PICTURES + "/FieldKit");
+                Uri out = getContentResolver().insert(
+                        MediaStore.Images.Media.EXTERNAL_CONTENT_URI, values);
+                pendingCameraUri = out;
+                if (out != null) intent.putExtra(MediaStore.EXTRA_OUTPUT, out);
+            }
+            startActivityForResult(intent, REQ_AI_CAMERA);
+        } catch (Exception e) {
+            Log.w(TAG, "打开相机失败", e);
+            cleanupCameraUri(pendingCameraUri);
+            pendingCameraUri = null;
+            String mode = pendingAiMode;
+            String req = pendingAiRequestId;
+            resetAiPending();
+            sendAiError(req, mode, "无法打开相机：" + e.getClass().getSimpleName());
+        }
+    }
+
+    private void beginAiPick(final String mode, final String requestId) {
+        if (!"plant".equals(mode)) {
+            sendAiError(requestId, mode, "未知的识别类型");
+            return;
+        }
+        if (aiBusy) {
+            sendAiError(requestId, mode, "上一张图片还在本地识别中，请稍候");
+            return;
+        }
+        pendingAiMode = mode;
+        pendingAiRequestId = requestId;
+        try {
+            Intent intent = new Intent(Intent.ACTION_GET_CONTENT);
+            intent.addCategory(Intent.CATEGORY_OPENABLE);
+            intent.setType("image/*");
+            startActivityForResult(Intent.createChooser(intent, "选择图片"), REQ_AI_PICK);
+        } catch (Exception e) {
+            Log.w(TAG, "打开相册失败", e);
+            resetAiPending();
+            sendAiError(requestId, mode, "无法打开图片选择器");
+        }
+    }
+
+    private void handleAiCameraResult(int resultCode, Intent data) {
+        String mode = pendingAiMode;
+        String req = pendingAiRequestId;
+        Uri out = pendingCameraUri;
+        pendingCameraUri = null;
+        resetAiPending();
+        if (resultCode != Activity.RESULT_OK) {
+            cleanupCameraUri(out);
+            sendAiError(req, mode, "已取消拍照");
+            return;
+        }
+        if (out != null) {
+            startAiInferenceUri(out, mode, req, true);
+        } else if (data != null && data.getExtras() != null
+                && data.getExtras().get("data") instanceof Bitmap) {
+            Bitmap bmp = (Bitmap) data.getExtras().get("data");
+            startAiInferenceBitmap(bmp, mode, req);
+        } else {
+            sendAiError(req, mode, "没有拿到照片数据");
+        }
+    }
+
+    private void handleAiPickResult(int resultCode, Intent data) {
+        String mode = pendingAiMode;
+        String req = pendingAiRequestId;
+        resetAiPending();
+        if (resultCode != Activity.RESULT_OK || data == null || data.getData() == null) {
+            sendAiError(req, mode, "没有选择图片");
+            return;
+        }
+        startAiInferenceUri(data.getData(), mode, req, false);
+    }
+
+    private void cleanupCameraUri(Uri uri) {
+        if (uri == null) return;
+        try {
+            getContentResolver().delete(uri, null, null);
+        } catch (Exception ignored) {
+        }
+    }
+
+    private void startAiInferenceUri(final Uri uri, final String mode,
+                                     final String requestId, final boolean deleteAfter) {
+        if (aiBusy) {
+            sendAiError(requestId, mode, "上一张图片还在本地识别中，请稍候");
+            if (deleteAfter) cleanupCameraUri(uri);
+            return;
+        }
+        aiBusy = true;
+        aiExecutor.execute(() -> {
+            Bitmap bmp = null;
+            JSONObject out;
+            try {
+                bmp = decodeAiBitmap(uri);
+                out = runAiModel(bmp, mode, requestId);
+            } catch (Throwable t) {
+                Log.w(TAG, "识图失败", t);
+                out = aiErrorJson(requestId, mode, "识别失败：" + shortError(t));
+            } finally {
+                if (bmp != null) bmp.recycle();
+                if (deleteAfter) cleanupCameraUri(uri);
+                aiBusy = false;
+            }
+            deliverAiResult(out);
+        });
+    }
+
+    private void startAiInferenceBitmap(final Bitmap bitmap, final String mode, final String requestId) {
+        if (aiBusy) {
+            sendAiError(requestId, mode, "上一张图片还在本地识别中，请稍候");
+            return;
+        }
+        aiBusy = true;
+        aiExecutor.execute(() -> {
+            JSONObject out;
+            try {
+                out = runAiModel(bitmap, mode, requestId);
+            } catch (Throwable t) {
+                Log.w(TAG, "识图失败", t);
+                out = aiErrorJson(requestId, mode, "识别失败：" + shortError(t));
+            } finally {
+                if (bitmap != null) bitmap.recycle();
+                aiBusy = false;
+            }
+            deliverAiResult(out);
+        });
+    }
+
+    private JSONObject runAiModel(Bitmap bmp, String mode, String requestId) throws Exception {
+        if (aiRunner == null) aiRunner = new AiPlantRunner(this);
+        return aiRunner.identify(bmp, requestId, mode);
+    }
+
+    private static String shortError(Throwable t) {
+        String m = t.getMessage();
+        if (m == null || m.isEmpty()) m = t.getClass().getSimpleName();
+        return m.length() > 160 ? m.substring(0, 160) : m;
+    }
+
+    private Bitmap decodeAiBitmap(Uri uri) throws Exception {
+        InputStream is = getContentResolver().openInputStream(uri);
+        if (is == null) throw new Exception("无法打开图片");
+        BitmapFactory.Options bounds = new BitmapFactory.Options();
+        bounds.inJustDecodeBounds = true;
+        BitmapFactory.decodeStream(is, null, bounds);
+        is.close();
+        int maxDim = Math.max(bounds.outWidth, bounds.outHeight);
+        if (maxDim <= 0) throw new Exception("图片解码失败");
+        int sample = 1;
+        while (maxDim / sample > 1280) sample *= 2;
+
+        BitmapFactory.Options opts = new BitmapFactory.Options();
+        opts.inSampleSize = sample;
+        opts.inPreferredConfig = Bitmap.Config.ARGB_8888;
+        is = getContentResolver().openInputStream(uri);
+        Bitmap bmp = BitmapFactory.decodeStream(is, null, opts);
+        is.close();
+        if (bmp == null) throw new Exception("图片解码失败");
+
+        int orientation = ExifInterface.ORIENTATION_NORMAL;
+        try (InputStream exifStream = getContentResolver().openInputStream(uri)) {
+            if (exifStream != null) {
+                ExifInterface exif = new ExifInterface(exifStream);
+                orientation = exif.getAttributeInt(ExifInterface.TAG_ORIENTATION,
+                        ExifInterface.ORIENTATION_NORMAL);
+            }
+        } catch (Exception ignored) {
+        }
+        Matrix matrix = new Matrix();
+        switch (orientation) {
+            case ExifInterface.ORIENTATION_ROTATE_90: matrix.postRotate(90); break;
+            case ExifInterface.ORIENTATION_ROTATE_180: matrix.postRotate(180); break;
+            case ExifInterface.ORIENTATION_ROTATE_270: matrix.postRotate(270); break;
+            case ExifInterface.ORIENTATION_FLIP_HORIZONTAL: matrix.postScale(-1, 1); break;
+            case ExifInterface.ORIENTATION_FLIP_VERTICAL: matrix.postScale(1, -1); break;
+            default: break;
+        }
+        if (!matrix.isIdentity()) {
+            Bitmap rotated = Bitmap.createBitmap(bmp, 0, 0, bmp.getWidth(), bmp.getHeight(), matrix, true);
+            if (rotated != bmp) bmp.recycle();
+            bmp = rotated;
+        }
+        return bmp;
+    }
+
+    private JSONObject aiErrorJson(String requestId, String mode, String msg) {
+        JSONObject o = new JSONObject();
+        try {
+            o.put("requestId", requestId == null ? "" : requestId);
+            o.put("mode", mode == null ? "" : mode);
+            o.put("ok", false);
+            o.put("error", msg);
+        } catch (Exception ignored) {
+        }
+        return o;
+    }
+
+    private void sendAiError(String requestId, String mode, String msg) {
+        deliverAiResult(aiErrorJson(requestId, mode, msg));
+    }
+
+    private void deliverAiResult(final JSONObject obj) {
+        if (obj == null) return;
+        final String js = "window.__fkAI&&window.__fkAI.onResult(" + obj.toString() + ");";
+        runOnUiThread(() -> {
+            if (web != null) web.evaluateJavascript(js, null);
+        });
     }
 
     /* ---------------- 闪光灯 ---------------- */
@@ -606,6 +887,14 @@ public class MainActivity extends Activity {
     @Override
     protected void onDestroy() {
         if (torchOn) setTorch(false);
+        if (aiExecutor != null) {
+            aiExecutor.shutdownNow();
+            aiExecutor = null;
+        }
+        if (aiRunner != null) {
+            aiRunner.close();
+            aiRunner = null;
+        }
         if (pendingFileCallback != null) {
             pendingFileCallback.onReceiveValue(null);
             pendingFileCallback = null;
@@ -795,6 +1084,34 @@ public class MainActivity extends Activity {
                 Log.w(TAG, "saveFile 解码失败", e);
                 return "保存失败：数据无法解码";
             }
+        }
+
+        /* ---- 离线识物（试用） ---- */
+
+        @JavascriptInterface
+        public String aiStatus() {
+            try {
+                JSONObject root = new JSONObject();
+                JSONObject plant = new JSONObject();
+                plant.put("ready", true);
+                plant.put("loaded", aiRunner != null);
+                plant.put("classes", 4066);
+                plant.put("model", "plant-4066-qdq-int8-cal-v2");
+                root.put("plant", plant);
+                return root.toString();
+            } catch (Exception e) {
+                return "{}";
+            }
+        }
+
+        @JavascriptInterface
+        public void aiCapture(final String mode, final String requestId) {
+            runOnUiThread(() -> beginAiCamera(mode, requestId));
+        }
+
+        @JavascriptInterface
+        public void aiPick(final String mode, final String requestId) {
+            runOnUiThread(() -> beginAiPick(mode, requestId));
         }
     }
 }

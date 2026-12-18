@@ -1,0 +1,118 @@
+{
+  "models": {
+    "old_qdq": {
+      "size": 8164260,
+      "temperature": 0.55,
+      "eval_T1": {
+        "acc": 0.42857142857142855,
+        "nll": 3.9618646381147617,
+        "ece5": 0.1815708619580028
+      },
+      "eval_calibrated": {
+        "acc": 0.42857142857142855,
+        "nll": 4.544246815856403,
+        "ece5": 0.243577574887506
+      },
+      "ood": {
+        "ood_maxprob_mean": 0.5601363621181984,
+        "in_maxprob_mean": 0.631348416285314,
+        "ood_n": 12
+      }
+    },
+    "new_qdq_toxic": {
+      "size": 8164260,
+      "temperature": 0.6,
+      "eval_T1": {
+        "acc": 0.42857142857142855,
+        "nll": 4.2625768201876975,
+        "ece5": 0.20556472669944242
+      },
+      "eval_calibrated": {
+        "acc": 0.42857142857142855,
+        "nll": 4.760203707226686,
+        "ece5": 0.16235425055158015
+      },
+      "ood": {
+        "ood_maxprob_mean": 0.4795050630262325,
+        "in_maxprob_mean": 0.5500948534697634,
+        "ood_n": 12
+      }
+    }
+  },
+  "data": {
+    "in_distribution_species": [
+      {
+        "species": "Ricinus communis",
+        "label_id": 838,
+        "zh": "蓖麻"
+      },
+      {
+        "species": "Lycoris radiata",
+        "label_id": 2293,
+        "zh": "石蒜"
+      },
+      {
+        "species": "Lantana camara",
+        "label_id": 3896,
+        "zh": "马缨丹"
+      },
+      {
+        "species": "Nerium oleander",
+        "label_id": 989,
+        "zh": "夹竹桃"
+      },
+      {
+        "species": "Hyoscyamus niger",
+        "label_id": 2689,
+        "zh": "天仙子"
+      },
+      {
+        "species": "Convallaria majalis",
+        "label_id": 960,
+        "zh": "铃兰"
+      },
+      {
+        "species": "Colchicum autumnale",
+        "label_id": 2376,
+        "zh": "秋水仙"
+      }
+    ],
+    "ood_species": [
+      "Atropa belladonna",
+      "Cicuta virosa"
+    ],
+    "n_qdq_cal": 36,
+    "n_temp_cal": 14,
+    "n_eval": 14
+  },
+  "new_threshold_curve": {
+    "0.3": {
+      "in_reject_rate": 0.11904761904761904,
+      "ood_reject_rate": 0.3333333333333333
+    },
+    "0.4": {
+      "in_reject_rate": 0.23809523809523808,
+      "ood_reject_rate": 0.4166666666666667
+    },
+    "0.5": {
+      "in_reject_rate": 0.3333333333333333,
+      "ood_reject_rate": 0.6666666666666666
+    },
+    "0.6": {
+      "in_reject_rate": 0.35714285714285715,
+      "ood_reject_rate": 0.6666666666666666
+    },
+    "0.7": {
+      "in_reject_rate": 0.42857142857142855,
+      "ood_reject_rate": 0.6666666666666666
+    },
+    "0.8": {
+      "in_reject_rate": 0.47619047619047616,
+      "ood_reject_rate": 0.8333333333333334
+    },
+    "0.9": {
+      "in_reject_rate": 0.5952380952380952,
+      "ood_reject_rate": 0.9166666666666666
+    }
+  }
+}

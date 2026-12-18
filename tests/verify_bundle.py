@@ -104,6 +104,33 @@ else:
             else:
                 fail("dex 缺少符号 " + needle.decode())
 
+        # ---- 离线识物试用：模型、ORT 原生库与桥方法 ----
+        for required, label in [
+            ("assets/models/plant/model.onnx", "植物模型 model.onnx"),
+            ("assets/models/plant/labels.json", "植物标签 labels.json"),
+            ("lib/arm64-v8a/libonnxruntime.so", "ORT arm64 libonnxruntime.so"),
+            ("lib/arm64-v8a/libonnxruntime4j_jni.so", "ORT arm64 JNI 库"),
+            ("lib/armeabi-v7a/libonnxruntime.so", "ORT armv7 libonnxruntime.so"),
+            ("lib/armeabi-v7a/libonnxruntime4j_jni.so", "ORT armv7 JNI 库"),
+            ("assets/www/ai.html", "识物页 ai.html"),
+            ("assets/www/ai.js", "识物页 ai.js"),
+        ]:
+            if required in names:
+                ok("APK 含 " + label + " (%d bytes)" % z.getinfo(required).file_size)
+            else:
+                fail("APK 缺少 " + label + " (" + required + ")")
+        model_src = ROOT / "models" / "plant" / "model.onnx"
+        if model_src.exists() and "assets/models/plant/model.onnx" in names:
+            if sha(z.read("assets/models/plant/model.onnx")) == sha(model_src.read_bytes()):
+                ok("APK 内 plant model.onnx 与 models/ 源文件一致")
+            else:
+                fail("APK 内 plant model.onnx 与 models/ 源文件不一致")
+        for needle in (b"AiPlantRunner", b"aiCapture", b"aiPick"):
+            if needle in dex:
+                ok("dex 含符号 " + needle.decode())
+            else:
+                fail("dex 缺少符号 " + needle.decode())
+
 print()
 if failures:
     print("FAILED: %d 项" % len(failures))
